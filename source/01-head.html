@@ -1,0 +1,506 @@
+<title>Bobby Kumar Aero</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* Layout concept: one fixed WebGL viewport (procedural quadcopter) with HTML HUD text scrolling over it.
+   Scroll position drives the drone through seven flight phases. Single committed look: carbon graphite,
+   signal orange for active parts, aerodynamic cyan for flow and CAD alignment lines. */
+:root {
+  --bg: #070A0F;
+  --panel: #0C1119;
+  --fg: #E8EDF3;
+  --dim: #9AA6B6;
+  --faint: #566274;
+  --orange: #FF5A1F;
+  --cyan: #38BDF8;
+  --line: rgba(232, 237, 243, .14);
+  --line-strong: rgba(232, 237, 243, .34);
+  --glass: rgba(10, 15, 22, .58);
+  --display: 'Space Grotesk', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: auto; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--display);
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+h1, h2, h3, p { margin: 0; }
+h1, h2, h3 { text-wrap: balance; }
+a { color: inherit; }
+b, strong { font-weight: 700; }
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+
+/* ---------- fixed layers ---------- */
+#bg {
+  position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background:
+    radial-gradient(ellipse 70% 60% at 68% 42%, rgba(56, 189, 248, .07), transparent 70%),
+    linear-gradient(rgba(232, 237, 243, .028) 1px, transparent 1px) 0 0 / 72px 72px,
+    linear-gradient(90deg, rgba(232, 237, 243, .028) 1px, transparent 1px) 0 0 / 72px 72px,
+    var(--bg);
+}
+#gl { position: fixed; inset: 0; z-index: 1; width: 100%; height: 100%; display: block; touch-action: pan-y; cursor: grab; }
+#gl.drag { cursor: grabbing; }
+#scrim {
+  position: fixed; inset: 0; z-index: 2; pointer-events: none;
+  background: radial-gradient(ellipse 120% 100% at 50% 50%, transparent 55%, rgba(7, 10, 15, .72) 100%);
+}
+.no-gl #gl { display: none; }
+#nogl { display: none; position: fixed; z-index: 5; right: 20px; bottom: 64px; max-width: 18rem; font: 400 .72rem/1.5 var(--mono); color: var(--dim); }
+.no-gl #nogl { display: block; }
+
+/* ---------- top bar ---------- */
+#top {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 6;
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 14px);
+  padding-bottom: 22px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  background: linear-gradient(rgba(7, 10, 15, .9), rgba(7, 10, 15, 0));
+  pointer-events: none;
+}
+#top > * { pointer-events: auto; }
+.brand { font: 700 .8rem/1 var(--mono); letter-spacing: .16em; text-decoration: none; white-space: nowrap; }
+.brand i { font-style: normal; color: var(--orange); }
+#top nav { display: flex; gap: clamp(.7rem, 2vw, 1.6rem); min-width: 0; }
+#top nav a {
+  font: 500 .7rem/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; text-decoration: none; color: var(--dim);
+  padding: .5rem 0; border-bottom: 1px solid transparent; white-space: nowrap; transition: color .2s, border-color .2s;
+}
+#top nav a .n { color: var(--faint); margin-right: .4em; }
+#top nav a:hover, #top nav a.on { color: var(--fg); border-color: var(--orange); }
+#top nav a.on .n { color: var(--orange); }
+
+/* ---------- altitude / phase gauge ---------- */
+#gauge {
+  position: fixed; z-index: 5; top: 50%; transform: translateY(-50%);
+  right: max(14px, env(safe-area-inset-right, 0px));
+  width: 3.4rem; height: min(54vh, 430px);
+  pointer-events: none;
+}
+.g-head { position: absolute; right: 0; bottom: calc(100% + 14px); text-align: right; font: 500 .62rem/1.5 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--dim); white-space: nowrap; }
+.g-head b { display: block; color: var(--fg); font-size: .68rem; letter-spacing: .12em; }
+.g-head em { font-style: normal; color: var(--cyan); }
+.g-track { position: absolute; right: 7px; top: 0; bottom: 0; width: 1px; background: var(--line-strong); }
+.g-fill { position: absolute; left: 0; top: 0; width: 1px; background: var(--orange); height: 0; }
+.g-mk { position: absolute; right: -4px; top: 0; width: 9px; height: 9px; margin-top: -4px; background: var(--orange); transform: rotate(45deg); box-shadow: 0 0 12px rgba(255, 90, 31, .8); }
+.g-tick { position: absolute; right: 0; margin-top: -9px; height: 18px; width: 3.2rem; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 0 0 0; background: none; border: 0; cursor: pointer; pointer-events: auto; font: 500 .58rem/1 var(--mono); color: var(--faint); letter-spacing: .08em; }
+.g-tick::after { content: ""; display: block; width: 7px; height: 1px; background: var(--line-strong); margin-right: 3.5px; }
+.g-tick.on, .g-tick:hover { color: var(--fg); }
+.g-tick.on::after { background: var(--orange); width: 11px; margin-right: 1.5px; }
+
+/* ---------- toggles ---------- */
+#ctl {
+  position: fixed; z-index: 6; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem;
+  right: max(16px, env(safe-area-inset-right, 0px));
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+  left: max(16px, env(safe-area-inset-left, 0px));
+  pointer-events: none;
+}
+.seg {
+  pointer-events: auto; display: inline-flex; padding: 3px; gap: 2px; cursor: pointer;
+  background: rgba(10, 15, 22, .72); border: 1px solid var(--line-strong); border-radius: 2px;
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  font: 500 .64rem/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--dim);
+}
+.seg span { padding: .6rem .8rem; border-radius: 1px; transition: background .2s, color .2s; }
+.seg span.on { background: var(--orange); color: #0A0D12; font-weight: 700; }
+.seg:hover span:not(.on) { color: var(--fg); }
+
+/* ---------- flight sections ---------- */
+#flight { position: relative; z-index: 3; pointer-events: none; }
+.sec { position: relative; min-height: 170vh; display: flex; align-items: center; }
+#hover { min-height: 150vh; align-items: flex-start; }
+#cad { min-height: 190vh; }
+#leadership { min-height: 125vh; }
+#comms { min-height: 100vh; }
+.in {
+  width: 100%; max-width: 1480px; margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px), 3vw);
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+@media (min-width: 900px) { .in { padding-right: 84px; } }
+.sec .in > * { pointer-events: auto; }
+
+.tag { font: 500 .7rem/1.5 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--cyan); }
+.badge {
+  display: inline-flex; align-items: center; gap: .6rem; font: 700 .66rem/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--orange);
+}
+.badge::before { content: ""; width: 7px; height: 7px; background: var(--orange); box-shadow: 0 0 10px rgba(255, 90, 31, .9); }
+.k { font: 400 .72rem/1.6 var(--mono); letter-spacing: .04em; color: var(--dim); }
+.k b { color: var(--fg); font-weight: 500; }
+
+/* hero */
+.hero { min-height: 100vh; display: flex; align-items: center; padding-block: 7rem 3rem; }
+.hero .copy { max-width: min(40rem, 100%); display: grid; gap: 1.5rem; }
+.hero h1 { font-weight: 700; font-size: clamp(3.4rem, 10.4vw, 9.2rem); line-height: .9; letter-spacing: -.045em; }
+.hero h1 span { display: block; }
+.hero .sub { font-size: clamp(1.02rem, 1.5vw, 1.2rem); color: var(--dim); max-width: 33rem; line-height: 1.55; }
+.strip { display: flex; flex-wrap: wrap; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); max-width: 38rem; }
+.strip span { flex: 1 1 11rem; padding: .85rem 1rem .85rem 0; font: 500 .68rem/1.5 var(--mono); letter-spacing: .08em; color: var(--dim); }
+.strip span + span { padding-left: 1rem; border-left: 1px solid var(--line); }
+.strip b { display: block; color: var(--fg); font-size: .95rem; letter-spacing: .02em; }
+.strip b em { font-style: normal; color: var(--orange); }
+.cta { display: flex; flex-wrap: wrap; gap: .8rem; }
+.btn {
+  display: inline-flex; align-items: center; gap: .7rem; padding: 1rem 1.4rem; border-radius: 2px; cursor: pointer; text-decoration: none;
+  font: 700 .74rem/1 var(--mono); letter-spacing: .13em; text-transform: uppercase; border: 1px solid var(--line-strong); color: var(--fg); background: transparent;
+  transition: transform .2s, background .2s, border-color .2s;
+}
+.btn:hover { border-color: var(--fg); transform: translateY(-1px); }
+.btn.primary { background: var(--orange); border-color: var(--orange); color: #0A0D12; }
+.btn.primary:hover { background: #ff6f3a; border-color: #ff6f3a; }
+.btn .arr { display: inline-block; animation: nudge 1.8s ease-in-out infinite; }
+@keyframes nudge { 50% { transform: translateY(4px); } }
+
+/* HUD panels */
+.hud {
+  position: relative; width: min(31rem, 100%); padding: 1.5rem 1.6rem 1.4rem; display: grid; gap: 1rem;
+  background: var(--glass); border: 1px solid var(--line); border-radius: 2px;
+  backdrop-filter: blur(14px) saturate(1.25); -webkit-backdrop-filter: blur(14px) saturate(1.25);
+}
+.hud::before {
+  content: ""; position: absolute; inset: -1px; pointer-events: none;
+  background:
+    linear-gradient(var(--orange), var(--orange)) 0 0 / 12px 1px no-repeat, linear-gradient(var(--orange), var(--orange)) 0 0 / 1px 12px no-repeat,
+    linear-gradient(var(--orange), var(--orange)) 100% 0 / 12px 1px no-repeat, linear-gradient(var(--orange), var(--orange)) 100% 0 / 1px 12px no-repeat,
+    linear-gradient(var(--orange), var(--orange)) 0 100% / 12px 1px no-repeat, linear-gradient(var(--orange), var(--orange)) 0 100% / 1px 12px no-repeat,
+    linear-gradient(var(--orange), var(--orange)) 100% 100% / 12px 1px no-repeat, linear-gradient(var(--orange), var(--orange)) 100% 100% / 1px 12px no-repeat;
+}
+.hud h2 { font-weight: 700; font-size: clamp(1.45rem, 2.5vw, 2.2rem); line-height: 1.08; letter-spacing: -.02em; }
+.hud h3 { font: 500 .78rem/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--cyan); }
+.hud p { color: var(--dim); font-size: .98rem; line-height: 1.62; }
+.hud p b { color: var(--fg); }
+.hud .more { font: 500 .68rem/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--cyan); text-decoration: none; border-bottom: 1px solid rgba(56, 189, 248, .4); padding-bottom: 3px; justify-self: start; }
+.hud .more:hover { border-color: var(--cyan); }
+.leader { position: absolute; right: 100%; top: 2.2rem; width: clamp(40px, 9vw, 160px); border-top: 1px dashed var(--cyan); pointer-events: none; }
+.leader::after { content: ""; position: absolute; left: -5px; top: -5.5px; width: 9px; height: 9px; border: 1.5px solid var(--orange); border-radius: 50%; background: var(--bg); }
+.right { margin-left: auto; }
+.rows { display: grid; gap: 0; border-top: 1px solid var(--line); }
+.rows div { display: flex; justify-content: space-between; gap: 1rem; padding: .55rem 0; border-bottom: 1px solid var(--line); font: 400 .72rem/1.4 var(--mono); color: var(--dim); }
+.rows div b { color: var(--fg); font-weight: 500; text-align: right; }
+
+/* collapsible media slots */
+.media { border-top: 1px solid var(--line); padding-top: .8rem; }
+.media summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font: 500 .66rem/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+.media summary::-webkit-details-marker { display: none; }
+.media summary i { width: 11px; height: 11px; position: relative; }
+.media summary i::before, .media summary i::after { content: ""; position: absolute; left: 0; top: 5px; width: 11px; height: 1px; background: var(--orange); transition: transform .25s; }
+.media summary i::after { transform: rotate(90deg); }
+.media[open] summary i::after { transform: rotate(0deg); }
+.media summary:hover { color: var(--fg); }
+.slot { margin: .8rem 0 0; }
+.slot .ph {
+  aspect-ratio: 16 / 9; max-width: 100%; border: 1px dashed rgba(56, 189, 248, .45);
+  background: repeating-linear-gradient(135deg, rgba(56, 189, 248, .08) 0 8px, transparent 8px 16px);
+  display: grid; place-items: center; overflow: hidden;
+}
+.slot .ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.slot figcaption { margin-top: .5rem; font: 400 .66rem/1.4 var(--mono); letter-spacing: .06em; color: var(--faint); }
+.slot .ph::after { content: "NO IMAGE YET"; font: 500 .64rem/1 var(--mono); letter-spacing: .16em; color: rgba(56, 189, 248, .6); }
+.slot .ph:has(img)::after { display: none; }
+
+/* cad split */
+.split { display: flex; justify-content: space-between; align-items: center; gap: 2rem; }
+.split .hud { width: min(26rem, 100%); }
+
+/* avionics */
+#avionics .in { display: flex; flex-direction: column; justify-content: space-between; min-height: 100vh; padding-block: 15vh 9vh; gap: 4rem; }
+.hint { display: grid; gap: .5rem; max-width: 26rem; }
+.hint h2 { font-weight: 700; font-size: clamp(1.4rem, 2.2vw, 2rem); letter-spacing: -.02em; line-height: 1.1; }
+.edu { display: grid; grid-template-columns: 1.7fr 1fr; gap: 1.6rem 3rem; border-top: 1px solid var(--line-strong); padding-top: 1.3rem; max-width: 62rem; }
+.edu > div { display: grid; gap: .45rem; align-content: start; min-width: 0; padding: .2rem 0; }
+.edu h3 { font-size: 1.1rem; font-weight: 700; letter-spacing: -.01em; line-height: 1.25; }
+.edu .lbl { font: 500 .64rem/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--orange); }
+.edu p { color: var(--dim); font-size: .92rem; line-height: 1.55; }
+.edu p b { color: var(--fg); font-weight: 500; }
+.edu .earlier p { padding: .5rem 0; border-bottom: 1px solid var(--line); }
+
+/* leadership */
+.logs { display: grid; gap: 4rem; }
+.log { width: min(30rem, 100%); }
+.log + .log { margin-left: auto; }
+.log .when { font: 500 .68rem/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--cyan); }
+.log { background: rgba(255, 255, 255, .045); backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4); border-color: rgba(232, 237, 243, .22); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 20px 60px rgba(0, 0, 0, .4); }
+
+/* comms */
+#comms .in { display: grid; place-items: center; min-height: 100vh; padding-block: 5rem 6rem; }
+.console { width: min(46rem, 100%); display: grid; justify-items: center; text-align: center; gap: 1.6rem; padding: 2.4rem clamp(1rem, 4vw, 2.6rem); background: radial-gradient(ellipse at center, rgba(7, 10, 15, .9), rgba(7, 10, 15, .6)); border-top: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); }
+.console h2 { font-weight: 700; font-size: clamp(2.1rem, 6.2vw, 4.6rem); line-height: .96; letter-spacing: -.04em; }
+.avatar { width: 92px; height: 92px; border-radius: 50%; border: 1px dashed rgba(56, 189, 248, .6); background: repeating-linear-gradient(135deg, rgba(56, 189, 248, .1) 0 6px, transparent 6px 12px); display: grid; place-items: center; overflow: hidden; font: 700 1.1rem/1 var(--mono); letter-spacing: .1em; color: var(--cyan); }
+.avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar-wrap { display: grid; justify-items: center; gap: .55rem; }
+.avatar-wrap small { font: 400 .64rem/1.3 var(--mono); letter-spacing: .06em; color: var(--dim); }
+.mail { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .8rem; }
+.mail code { font: 500 clamp(.95rem, 2.4vw, 1.25rem)/1 var(--mono); letter-spacing: .02em; padding: .8rem 1rem; border: 1px solid var(--line-strong); border-radius: 2px; user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; }
+.copyok { color: var(--cyan); }
+.foot { font: 400 .66rem/1.5 var(--mono); letter-spacing: .1em; color: var(--dim); text-transform: uppercase; }
+.orbit-hint { font: 500 .66rem/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); display: inline-flex; gap: .6rem; align-items: center; }
+.orbit-hint::before { content: ""; width: 18px; height: 18px; border: 1px dashed var(--cyan); border-radius: 50%; }
+
+/* let drags reach the canvas around the hero copy and the contact console */
+#hover .hero { pointer-events: none; }
+#hover .hero .copy { pointer-events: auto; }
+#comms .console { pointer-events: none; }
+#comms .console :is(a, button, code, .avatar) { pointer-events: auto; }
+
+/* callout pins */
+#pins { position: fixed; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; }
+.pin { position: absolute; left: 0; top: 0; opacity: 0; visibility: hidden; will-change: transform; }
+.pin .dot { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border: 1.5px solid var(--orange); border-radius: 50%; background: rgba(7, 10, 15, .7); pointer-events: auto; cursor: pointer; }
+.pin .dot::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--orange); }
+.pin .stem { position: absolute; top: 0; width: 54px; border-top: 1px dashed var(--cyan); }
+.pin.r .stem { left: 7px; }
+.pin.l .stem { right: 7px; }
+.pin .lab { position: absolute; top: -1.05rem; width: max-content; max-width: 320px; pointer-events: auto; cursor: default; padding: .15rem 0; }
+.pin.r .lab { left: 68px; text-align: left; }
+.pin.l .lab { right: 68px; text-align: right; }
+.pin .lab small { display: block; font: 500 .62rem/1.3 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--orange); }
+.pin .lab b { display: block; font: 500 .95rem/1.3 var(--display); color: var(--fg); }
+.pin .lab em { display: block; font: 400 .66rem/1.4 var(--mono); letter-spacing: .06em; color: var(--cyan); font-style: normal; }
+.pin.on .dot { background: var(--orange); box-shadow: 0 0 0 5px rgba(255, 90, 31, .25); }
+.pin.on .dot::after { background: var(--bg); }
+.pin.on .stem { border-top-style: solid; }
+
+#toast { position: fixed; z-index: 8; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 74px); transform: translate(-50%, 12px); opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s; padding: .8rem 1rem; max-width: min(26rem, calc(100vw - 32px)); background: rgba(12, 17, 25, .92); border: 1px solid var(--line-strong); font: 400 .72rem/1.5 var(--mono); color: var(--fg); }
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* ---------- narrow screens ---------- */
+@media (max-width: 899px) {
+  .split { flex-direction: column; align-items: stretch; gap: 3rem; }
+  .split .hud, .hud { width: 100%; }
+  .right, .log + .log { margin-left: 0; }
+  .leader { display: none; }
+  .edu { grid-template-columns: 1fr; }
+  .hud { background: rgba(10, 15, 22, .78); }
+  .hero { align-items: flex-end; padding-block: 5rem 4rem; }
+  .hero .copy { gap: 1rem; }
+  .hero h1 { font-size: clamp(2.8rem, 15vw, 4.4rem); }
+  .hero h1 span { display: inline; }
+  .hero .sub { font-size: .98rem; }
+  #top nav a .t { display: none; }
+  .pin .stem { width: 24px; }
+  .pin.r .lab { left: 36px; }
+  .pin.l .lab { right: 36px; }
+  .pin .lab b { font-size: .8rem; }
+  .pin .lab small, .pin .lab em { font-size: .55rem; }
+  .g-head { display: none; }
+  .g-tick span { display: none; }
+  #gauge { width: 1.6rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+}
+</style>
+
+<div id="bg" aria-hidden="true"></div>
+<canvas id="gl" aria-hidden="true"></canvas>
+<div id="scrim" aria-hidden="true"></div>
+<p id="nogl">WebGL is not available in this browser, so the 3D drone is hidden. The portfolio text below still works.</p>
+
+<header id="top">
+  <a class="brand" href="#hover" data-go="hover" aria-label="Back to top">BOBBY KUMAR <i>//</i> AERO</a>
+  <nav aria-label="Jump to section">
+    <a href="#airframe" data-go="airframe"><span class="n">01</span><span class="t">Airframe</span></a>
+    <a href="#aero" data-go="aero"><span class="n">02</span><span class="t">Aero</span></a>
+    <a href="#cad" data-go="cad"><span class="n">03</span><span class="t">CAD</span></a>
+    <a href="#avionics" data-go="avionics"><span class="n">04</span><span class="t">Avionics</span></a>
+    <a href="#leadership" data-go="leadership"><span class="n">05</span><span class="t">Leadership</span></a>
+    <a href="#comms" data-go="comms"><span class="n">06</span><span class="t">Contact</span></a>
+  </nav>
+</header>
+
+<aside id="gauge" aria-label="Flight phase and scroll gauge">
+  <div class="g-head"><b id="gPhase">00 HOVER</b>ALT <em id="gAlt">000</em> M · <em id="gPct">0</em>%</div>
+  <div class="g-track"><div class="g-fill" id="gFill"></div><div class="g-mk" id="gMk"></div></div>
+</aside>
+
+<div id="pins" aria-hidden="false">
+  <div class="pin" data-key="airframe"><span class="dot" tabindex="0" aria-label="Airframe: CAD/CAM"></span><span class="stem"></span><div class="lab"><small>Airframe // CAD/CAM</small><b>Fusion 360, Autodesk Inventor</b></div></div>
+  <div class="pin" data-key="fc"><span class="dot" tabindex="0" aria-label="Flight controller PCB: Programming"></span><span class="stem"></span><div class="lab"><small>Flight Controller PCB // Programming</small><b>Python, C, C++</b><em>Current focus: GPS-Denied UAV Systems</em></div></div>
+  <div class="pin" data-key="motors"><span class="dot" tabindex="0" aria-label="Motors and chassis: Hardware and manufacturing"></span><span class="stem"></span><div class="lab"><small>Motors &amp; Chassis // Hardware &amp; Mfg</small><b>FDM 3D Printing, Soldering, Drone/UAV Assembly</b></div></div>
+  <div class="pin" data-key="telem"><span class="dot" tabindex="0" aria-label="Telemetry module: Analysis and documentation"></span><span class="stem"></span><div class="lab"><small>Telemetry Module // Analysis &amp; Docs</small><b>LaTeX, Excel, PowerPoint</b></div></div>
+</div>
+
+<div id="ctl">
+  <button class="seg" id="tgExplode" type="button" aria-pressed="false" aria-label="Toggle exploded view"><span data-v="explode">Explode</span><span data-v="assemble">Assemble</span></button>
+  <button class="seg" id="tgWire" type="button" aria-pressed="false" aria-label="Toggle wireframe"><span data-v="wire">Wireframe</span><span data-v="shaded">Shaded</span></button>
+</div>
+
+<main id="flight">
+
+  <!-- 00 HOVER -->
+  <section class="sec" id="hover" data-phase="0">
+    <div class="in">
+      <div class="hero">
+        <div class="copy">
+          <p class="tag">NIT DELHI • B.TECH AEROSPACE ENGINEERING • 28.81°N, 77.13°E</p>
+          <h1><span>Bobby</span><span>Kumar</span></h1>
+          <p class="sub">Engineering custom UAV airframes, high-fidelity multi-part CAD assemblies, and researching GPS-denied autonomous flight.</p>
+          <div class="strip" role="list">
+            <span role="listitem"><b>NIDAR 2025</b>IGNITE PRIZE (<em style="color:var(--orange);font-style:normal">₹1 LAKH</em>)</span>
+            <span role="listitem"><b>50+</b>PART CAD ASSEMBLIES</span>
+            <span role="listitem"><b>7.36 / 10</b>CGPA</span>
+          </div>
+          <div class="cta">
+            <a class="btn primary" href="#airframe" data-go="airframe">Initiate Scroll Flight <span class="arr" aria-hidden="true">↓</span></a>
+            <a class="btn" href="#" id="resume" data-placeholder="resume">Resume</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 01 AIRFRAME -->
+  <section class="sec" id="airframe" data-phase="1">
+    <div class="in">
+      <article class="hud right">
+        <span class="leader" aria-hidden="true"></span>
+        <span class="badge">HONOR // NATIONAL AWARD</span>
+        <h2>IGNITE Prize Winner — NIDAR 2025 (₹1 Lakh INR)</h2>
+        <h3>Disaster Management Drone Development</h3>
+        <p>Engineered custom airframes for two distinct platforms—a <b>Surveillance Variant</b> and a <b>Logistics Variant</b>. Optimized structural geometry for high payload-to-weight ratios, rapid disaster-zone deployment, real-time situational awareness, and delivery integration.</p>
+        <a class="more" href="https://www.instagram.com/p/DT-_o0ok5Ex/" target="_blank" rel="noopener">View the award post ↗</a>
+        <!-- SWAP IMAGE: replace the .ph contents with <img src="data:image/jpeg;base64,..." alt="NIDAR 2025 prototype"> -->
+        <details class="media">
+          <summary><span>Media preview</span><i aria-hidden="true"></i></summary>
+          <figure class="slot"><div class="ph"></div><figcaption>[SWAP IMAGE: NIDAR 2025 Prototype / Award Photo]</figcaption></figure>
+        </details>
+      </article>
+    </div>
+  </section>
+
+  <!-- 02 AERODYNAMICS -->
+  <section class="sec" id="aero" data-phase="2">
+    <div class="in">
+      <article class="hud">
+        <span class="badge">RESEARCH // ONGOING</span>
+        <h2>Sports Aerodynamics Analysis</h2>
+        <p>Investigating aerodynamic flow behavior around sports projectiles (cricket balls and golf balls), analyzing the effects of spin rate, diameter, cricket-ball seam orientation, and golf-ball dimple geometry on boundary layers and drag/lift performance.</p>
+        <div class="rows" aria-label="Study parameters">
+          <div><span>PROJECTILES</span><b>Cricket ball · Golf ball</b></div>
+          <div><span>VARIABLES</span><b>Spin rate · Diameter · Seam · Dimples</b></div>
+          <div><span>OUTPUTS</span><b>Boundary layer · Drag · Lift</b></div>
+        </div>
+        <details class="media">
+          <summary><span>Media preview</span><i aria-hidden="true"></i></summary>
+          <figure class="slot"><div class="ph"></div><figcaption>[SWAP IMAGE: CFD / Airflow Streamline Plot]</figcaption></figure>
+        </details>
+      </article>
+    </div>
+  </section>
+
+  <!-- 03 EXPLODED CAD -->
+  <section class="sec" id="cad" data-phase="3">
+    <div class="in">
+      <div class="split">
+        <article class="hud">
+          <span class="badge">MECHANICAL CAD // 50+ COMPONENTS</span>
+          <h2>Vertical Steam Engine: 2D to 3D CAD Modeling</h2>
+          <p>Translated complex 2D engineering blueprints into a complete 3D digital twin in <b>Autodesk Inventor</b>—modeled 50+ individual mechanical parts and executed full multi-part assembly for mechanical clearance, fitment, and functional integrity.</p>
+        </article>
+        <article class="hud">
+          <span class="badge">ASSEMBLY // INVENTOR</span>
+          <div class="rows" aria-label="Assembly checks">
+            <div><span>SOURCE</span><b>2D technical drawings</b></div>
+            <div><span>OUTPUT</span><b>3D digital twin</b></div>
+            <div><span>PARTS MODELED</span><b>50+</b></div>
+            <div><span>CHECKED FOR</span><b>Clearance · Fitment · Function</b></div>
+          </div>
+          <a class="more" href="https://www.linkedin.com/in/jeegrandmaster/details/projects/" target="_blank" rel="noopener">View the project ↗</a>
+          <details class="media">
+            <summary><span>Media preview</span><i aria-hidden="true"></i></summary>
+            <figure class="slot"><div class="ph"></div><figcaption>[SWAP IMAGE: Inventor Exploded View Render]</figcaption></figure>
+          </details>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 AVIONICS -->
+  <section class="sec" id="avionics" data-phase="4">
+    <div class="in">
+      <div class="hint">
+        <p class="tag">SUBSYSTEM CALLOUTS // SKILLS &amp; EDUCATION</p>
+        <h2>Every part has a toolchain.</h2>
+        <p class="k">Hover or tap a pin to isolate that subsystem on the airframe.</p>
+      </div>
+      <div class="edu">
+        <div>
+          <span class="lbl">Education Track</span>
+          <h3>National Institute of Technology Delhi (NIT Delhi)</h3>
+          <p><b>B.Tech Aerospace Engineering</b> (2024–Present) | CGPA: <b>7.36 / 10.0</b> (till 4th Sem)</p>
+          <p>Key coursework: Fluid Dynamics, Thermodynamics, Aerodynamics, Materials Science, Engineering Graphics, Calculus &amp; Differential Equations.</p>
+        </div>
+        <div class="earlier">
+          <span class="lbl">Earlier</span>
+          <p><b>Class XII</b> (CBSE, 2023) — 81.6%</p>
+          <p><b>Class X</b> (CBSE, 2021) — 89.4%</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 05 LEADERSHIP -->
+  <section class="sec" id="leadership" data-phase="5">
+    <div class="in">
+      <div class="logs">
+        <article class="hud log">
+          <span class="when">LOG // EVENT · OCT 2026</span>
+          <h2>NIRMITI CADathon (Oct 2026)</h2>
+          <p>Organized a <b>SOLIDWORKS-sponsored</b> inter-college CAD speed-modeling competition with <b>46 participants</b> from DTU, NSUT, GGSIPU, G.L. Bajaj, and more.</p>
+          <a class="more" href="https://lnkd.in/p/giYSx4Ki" target="_blank" rel="noopener">View the event post ↗</a>
+          <details class="media">
+            <summary><span>Media preview</span><i aria-hidden="true"></i></summary>
+            <figure class="slot"><div class="ph"></div><figcaption>[SWAP IMAGE: Event Photo]</figcaption></figure>
+          </details>
+        </article>
+        <article class="hud log">
+          <span class="when">LOG // WORKSHOP · FEB 2026</span>
+          <h2>Workshop Lead: CAD for Beginners (Feb 2026)</h2>
+          <p>Led a hands-on <b>Fusion 360</b> workshop for aerospace &amp; mechanical undergrads, mentoring <b>20+ participants</b> from design to prototype.</p>
+          <a class="more" href="https://www.instagram.com/p/DUWJqywE-pS/" target="_blank" rel="noopener">View the workshop post ↗</a>
+          <details class="media">
+            <summary><span>Media preview</span><i aria-hidden="true"></i></summary>
+            <figure class="slot"><div class="ph"></div><figcaption>[SWAP IMAGE: Workshop Photo]</figcaption></figure>
+          </details>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- 06 COMMS -->
+  <section class="sec" id="comms" data-phase="6">
+    <div class="in">
+      <div class="console">
+        <span class="badge">06 // ESTABLISH COMMS</span>
+        <h2>LET'S BUILD SOMETHING THAT FLIES.</h2>
+        <div class="mail">
+          <code id="emailText">Bokumar40@gmail.com</code>
+          <button class="btn primary" id="copyEmail" type="button">Copy email</button>
+        </div>
+        <div class="cta" style="justify-content:center">
+          <a class="btn" href="https://www.linkedin.com/in/jeegrandmaster/" target="_blank" rel="noopener">LinkedIn Profile ↗</a>
+        </div>
+        <!-- SWAP IMAGE: put <img src="data:image/jpeg;base64,..." alt="Bobby Kumar"> inside .avatar -->
+        <div class="avatar-wrap"><div class="avatar" role="img" aria-label="Portrait placeholder">BK</div><small>[SWAP IMAGE: Bobby Portrait]</small></div>
+        <span class="orbit-hint">Drag the drone to orbit</span>
+        <p class="foot">NIT Delhi • 28.81°N, 77.13°E • End of flight</p>
+      </div>
+    </div>
+  </section>
+
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+

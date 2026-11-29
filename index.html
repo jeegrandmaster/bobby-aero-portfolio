@@ -1,0 +1,1461 @@
+<title>Bobby Kumar Aero</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* Layout concept: one fixed WebGL viewport (procedural quadcopter) with HTML HUD text scrolling over it.
+   Scroll position drives the drone through seven flight phases. Single committed look: carbon graphite,
+   signal orange for active parts, aerodynamic cyan for flow and CAD alignment lines. */
+:root {
+  --bg: #070A0F;
+  --panel: #0C1119;
+  --fg: #E8EDF3;
+  --dim: #9AA6B6;
+  --faint: #566274;
+  --orange: #FF5A1F;
+  --cyan: #38BDF8;
+  --line: rgba(232, 237, 243, .14);
+  --line-strong: rgba(232, 237, 243, .34);
+  --glass: rgba(10, 15, 22, .58);
+  --display: 'Space Grotesk', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: auto; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--display);
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+h1, h2, h3, p { margin: 0; }
+h1, h2, h3 { text-wrap: balance; }
+a { color: inherit; }
+b, strong { font-weight: 700; }
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+
+/* ---------- fixed layers ---------- */
+#bg {
+  position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background:
+    radial-gradient(ellipse 70% 60% at 68% 42%, rgba(56, 189, 248, .07), transparent 70%),
+    linear-gradient(rgba(232, 237, 243, .028) 1px, transparent 1px) 0 0 / 72px 72px,
+    linear-gradient(90deg, rgba(232, 237, 243, .028) 1px, transparent 1px) 0 0 / 72px 72px,
+    var(--bg);
+}
+#gl { position: fixed; inset: 0; z-index: 1; width: 100%; height: 100%; display: block; touch-action: pan-y; cursor: grab; }
+#gl.drag { cursor: grabbing; }
+#scrim {
+  position: fixed; inset: 0; z-index: 2; pointer-events: none;
+  background: radial-gradient(ellipse 120% 100% at 50% 50%, transparent 55%, rgba(7, 10, 15, .72) 100%);
+}
+.no-gl #gl { display: none; }
+#nogl { display: none; position: fixed; z-index: 5; right: 20px; bottom: 64px; max-width: 18rem; font: 400 .72rem/1.5 var(--mono); color: var(--dim); }
+.no-gl #nogl { display: block; }
+
+/* ---------- top bar ---------- */
+#top {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 6;
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 14px);
+  padding-bottom: 22px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  background: linear-gradient(rgba(7, 10, 15, .9), rgba(7, 10, 15, 0));
+  pointer-events: none;
+}
+#top > * { pointer-events: auto; }
+.brand { font: 700 .8rem/1 var(--mono); letter-spacing: .16em; text-decoration: none; white-space: nowrap; }
+.brand i { font-style: normal; color: var(--orange); }
+#top nav { display: flex; gap: clamp(.7rem, 2vw, 1.6rem); min-width: 0; }
+#top nav a {
+  font: 500 .7rem/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; text-decoration: none; color: var(--dim);
+  padding: .5rem 0; border-bottom: 1px solid transparent; white-space: nowrap; transition: color .2s, border-color .2s;
+}
+#top nav a .n { color: var(--faint); margin-right: .4em; }
+#top nav a:hover, #top nav a.on { color: var(--fg); border-color: var(--orange); }
+#top nav a.on .n { color: var(--orange); }
+
+/* ---------- altitude / phase gauge ---------- */
+#gauge {
+  position: fixed; z-index: 5; top: 50%; transform: translateY(-50%);
+  right: max(14px, env(safe-area-inset-right, 0px));
+  width: 3.4rem; height: min(54vh, 430px);
+  pointer-events: none;
+}
+.g-head { position: absolute; right: 0; bottom: calc(100% + 14px); text-align: right; font: 500 .62rem/1.5 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--dim); white-space: nowrap; }
+.g-head b { display: block; color: var(--fg); font-size: .68rem; letter-spacing: .12em; }
+.g-head em { font-style: normal; color: var(--cyan); }
+.g-track { position: absolute; right: 7px; top: 0; bottom: 0; width: 1px; background: var(--line-strong); }
+.g-fill { position: absolute; left: 0; top: 0; width: 1px; background: var(--orange); height: 0; }
+.g-mk { position: absolute; right: -4px; top: 0; width: 9px; height: 9px; margin-top: -4px; background: var(--orange); transform: rotate(45deg); box-shadow: 0 0 12px rgba(255, 90, 31, .8); }
+.g-tick { position: absolute; right: 0; margin-top: -9px; height: 18px; width: 3.2rem; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 0 0 0; background: none; border: 0; cursor: pointer; pointer-events: auto; font: 500 .58rem/1 var(--mono); color: var(--faint); letter-spacing: .08em; }
+.g-tick::after { content: ""; display: block; width: 7px; height: 1px; background: var(--line-strong); margin-right: 3.5px; }
+.g-tick.on, .g-tick:hover { color: var(--fg); }
+.g-tick.on::after { background: var(--orange); width: 11px; margin-right: 1.5px; }
+
+/* ---------- toggles ---------- */
+#ctl {
+  position: fixed; z-index: 6; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem;
+  right: max(16px, env(safe-area-inset-right, 0px));
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+  left: max(16px, env(safe-area-inset-left, 0px));
+  pointer-events: none;
+}
+.seg {
+  pointer-events: auto; display: inline-flex; padding: 3px; gap: 2px; cursor: pointer;
+  background: rgba(10, 15, 22, .72); border: 1px solid var(--line-strong); border-radius: 2px;
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  font: 500 .64rem/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--dim);
+}
+.seg span { padding: .6rem .8rem; border-radius: 1px; transition: background .2s, color .2s; }
+.seg span.on { background: var(--orange); color: #0A0D12; font-weight: 700; }
+.seg:hover span:not(.on) { color: var(--fg); }
+
+/* ---------- flight sections ---------- */
+#flight { position: relative; z-index: 3; pointer-events: none; }
+.sec { position: relative; min-height: 170vh; display: flex; align-items: center; }
+#hover { min-height: 150vh; align-items: flex-start; }
+#cad { min-height: 190vh; }
+#leadership { min-height: 125vh; }
+#comms { min-height: 100vh; }
+.in {
+  width: 100%; max-width: 1480px; margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px), 3vw);
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+@media (min-width: 900px) { .in { padding-right: 84px; } }
+.sec .in > * { pointer-events: auto; }
+
+.tag { font: 500 .7rem/1.5 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--cyan); }
+.badge {
+  display: inline-flex; align-items: center; gap: .6rem; font: 700 .66rem/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--orange);
+}
+.badge::before { content: ""; width: 7px; height: 7px; background: var(--orange); box-shadow: 0 0 10px rgba(255, 90, 31, .9); }
+.k { font: 400 .72rem/1.6 var(--mono); letter-spacing: .04em; color: var(--dim); }
+.k b { color: var(--fg); font-weight: 500; }
+
+/* hero */
+.hero { min-height: 100vh; display: flex; align-items: center; padding-block: 7rem 3rem; }
+.hero .copy { max-width: min(40rem, 100%); display: grid; gap: 1.5rem; }
+.hero h1 { font-weight: 700; font-size: clamp(3.4rem, 10.4vw, 9.2rem); line-height: .9; letter-spacing: -.045em; }
+.hero h1 span { display: block; }
+.hero .sub { font-size: clamp(1.02rem, 1.5vw, 1.2rem); color: var(--dim); max-width: 33rem; line-height: 1.55; }
+.strip { display: flex; flex-wrap: wrap; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); max-width: 38rem; }
+.strip span { flex: 1 1 11rem; padding: .85rem 1rem .85rem 0; font: 500 .68rem/1.5 var(--mono); letter-spacing: .08em; color: var(--dim); }
+.strip span + span { padding-left: 1rem; border-left: 1px solid var(--line); }
+.strip b { display: block; color: var(--fg); font-size: .95rem; letter-spacing: .02em; }
+.strip b em { font-style: normal; color: var(--orange); }
+.cta { display: flex; flex-wrap: wrap; gap: .8rem; }
+.btn {
+  display: inline-flex; align-items: center; gap: .7rem; padding: 1rem 1.4rem; border-radius: 2px; cursor: pointer; text-decoration: none;
+  font: 700 .74rem/1 var(--mono); letter-spacing: .13em; text-transform: uppercase; border: 1px solid var(--line-strong); color: var(--fg); background: transparent;
+  transition: transform .2s, background .2s, border-color .2s;
+}
+.btn:hover { border-color: var(--fg); transform: translateY(-1px); }
+.btn.primary { background: var(--orange); border-color: var(--orange); color: #0A0D12; }
+.btn.primary:hover { background: #ff6f3a; border-color: #ff6f3a; }
+.btn .arr { display: inline-block; animation: nudge 1.8s ease-in-out infinite; }
+@keyframes nudge { 50% { transform: translateY(4px); } }
+
+/* HUD panels */
+.hud {
+  position: relative; width: min(31rem, 100%); padding: 1.5rem 1.6rem 1.4rem; display: grid; gap: 1rem;
+  background: var(--glass); border: 1px solid var(--line); border-radius: 2px;
+  backdrop-filter: blur(14px) saturate(1.25); -webkit-backdrop-filter: blur(14px) saturate(1.25);
+}
+.hud::before {
+  content: ""; position: absolute; inset: -1px; pointer-events: none;
+  background:
+    linear-gradient(var(--orange), var(--orange)) 0 0 / 12px 1px no-repeat, linear-gradient(var(--orange), var(--orange)) 0 0 / 1px 12px no-repeat,
+    linear-gradient(var(--orange), var(--orange)) 100% 0 / 12px 1px no-repeat, linear-gradient(var(--orange), var(--orange)) 100% 0 / 1px 12px no-repeat,
+    linear-gradient(var(--orange), var(--orange)) 0 100% / 12px 1px no-repeat, linear-gradient(var(--orange), var(--orange)) 0 100% / 1px 12px no-repeat,
+    linear-gradient(var(--orange), var(--orange)) 100% 100% / 12px 1px no-repeat, linear-gradient(var(--orange), var(--orange)) 100% 100% / 1px 12px no-repeat;
+}
+.hud h2 { font-weight: 700; font-size: clamp(1.45rem, 2.5vw, 2.2rem); line-height: 1.08; letter-spacing: -.02em; }
+.hud h3 { font: 500 .78rem/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--cyan); }
+.hud p { color: var(--dim); font-size: .98rem; line-height: 1.62; }
+.hud p b { color: var(--fg); }
+.hud .more { font: 500 .68rem/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--cyan); text-decoration: none; border-bottom: 1px solid rgba(56, 189, 248, .4); padding-bottom: 3px; justify-self: start; }
+.hud .more:hover { border-color: var(--cyan); }
+.leader { position: absolute; right: 100%; top: 2.2rem; width: clamp(40px, 9vw, 160px); border-top: 1px dashed var(--cyan); pointer-events: none; }
+.leader::after { content: ""; position: absolute; left: -5px; top: -5.5px; width: 9px; height: 9px; border: 1.5px solid var(--orange); border-radius: 50%; background: var(--bg); }
+.right { margin-left: auto; }
+.rows { display: grid; gap: 0; border-top: 1px solid var(--line); }
+.rows div { display: flex; justify-content: space-between; gap: 1rem; padding: .55rem 0; border-bottom: 1px solid var(--line); font: 400 .72rem/1.4 var(--mono); color: var(--dim); }
+.rows div b { color: var(--fg); font-weight: 500; text-align: right; }
+
+/* collapsible media slots */
+.media { border-top: 1px solid var(--line); padding-top: .8rem; }
+.media summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font: 500 .66rem/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+.media summary::-webkit-details-marker { display: none; }
+.media summary i { width: 11px; height: 11px; position: relative; }
+.media summary i::before, .media summary i::after { content: ""; position: absolute; left: 0; top: 5px; width: 11px; height: 1px; background: var(--orange); transition: transform .25s; }
+.media summary i::after { transform: rotate(90deg); }
+.media[open] summary i::after { transform: rotate(0deg); }
+.media summary:hover { color: var(--fg); }
+.slot { margin: .8rem 0 0; }
+.slot .ph {
+  aspect-ratio: 16 / 9; max-width: 100%; border: 1px dashed rgba(56, 189, 248, .45);
+  background: repeating-linear-gradient(135deg, rgba(56, 189, 248, .08) 0 8px, transparent 8px 16px);
+  display: grid; place-items: center; overflow: hidden;
+}
+.slot .ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.slot figcaption { margin-top: .5rem; font: 400 .66rem/1.4 var(--mono); letter-spacing: .06em; color: var(--faint); }
+.slot .ph::after { content: "NO IMAGE YET"; font: 500 .64rem/1 var(--mono); letter-spacing: .16em; color: rgba(56, 189, 248, .6); }
+.slot .ph:has(img)::after { display: none; }
+
+/* cad split */
+.split { display: flex; justify-content: space-between; align-items: center; gap: 2rem; }
+.split .hud { width: min(26rem, 100%); }
+
+/* avionics */
+#avionics .in { display: flex; flex-direction: column; justify-content: space-between; min-height: 100vh; padding-block: 15vh 9vh; gap: 4rem; }
+.hint { display: grid; gap: .5rem; max-width: 26rem; }
+.hint h2 { font-weight: 700; font-size: clamp(1.4rem, 2.2vw, 2rem); letter-spacing: -.02em; line-height: 1.1; }
+.edu { display: grid; grid-template-columns: 1.7fr 1fr; gap: 1.6rem 3rem; border-top: 1px solid var(--line-strong); padding-top: 1.3rem; max-width: 62rem; }
+.edu > div { display: grid; gap: .45rem; align-content: start; min-width: 0; padding: .2rem 0; }
+.edu h3 { font-size: 1.1rem; font-weight: 700; letter-spacing: -.01em; line-height: 1.25; }
+.edu .lbl { font: 500 .64rem/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--orange); }
+.edu p { color: var(--dim); font-size: .92rem; line-height: 1.55; }
+.edu p b { color: var(--fg); font-weight: 500; }
+.edu .earlier p { padding: .5rem 0; border-bottom: 1px solid var(--line); }
+
+/* leadership */
+.logs { display: grid; gap: 4rem; }
+.log { width: min(30rem, 100%); }
+.log + .log { margin-left: auto; }
+.log .when { font: 500 .68rem/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--cyan); }
+.log { background: rgba(255, 255, 255, .045); backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4); border-color: rgba(232, 237, 243, .22); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 20px 60px rgba(0, 0, 0, .4); }
+
+/* comms */
+#comms .in { display: grid; place-items: center; min-height: 100vh; padding-block: 5rem 6rem; }
+.console { width: min(46rem, 100%); display: grid; justify-items: center; text-align: center; gap: 1.6rem; padding: 2.4rem clamp(1rem, 4vw, 2.6rem); background: radial-gradient(ellipse at center, rgba(7, 10, 15, .9), rgba(7, 10, 15, .6)); border-top: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); }
+.console h2 { font-weight: 700; font-size: clamp(2.1rem, 6.2vw, 4.6rem); line-height: .96; letter-spacing: -.04em; }
+.avatar { width: 92px; height: 92px; border-radius: 50%; border: 1px dashed rgba(56, 189, 248, .6); background: repeating-linear-gradient(135deg, rgba(56, 189, 248, .1) 0 6px, transparent 6px 12px); display: grid; place-items: center; overflow: hidden; font: 700 1.1rem/1 var(--mono); letter-spacing: .1em; color: var(--cyan); }
+.avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar-wrap { display: grid; justify-items: center; gap: .55rem; }
+.avatar-wrap small { font: 400 .64rem/1.3 var(--mono); letter-spacing: .06em; color: var(--dim); }
+.mail { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .8rem; }
+.mail code { font: 500 clamp(.95rem, 2.4vw, 1.25rem)/1 var(--mono); letter-spacing: .02em; padding: .8rem 1rem; border: 1px solid var(--line-strong); border-radius: 2px; user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; }
+.copyok { color: var(--cyan); }
+.foot { font: 400 .66rem/1.5 var(--mono); letter-spacing: .1em; color: var(--dim); text-transform: uppercase; }
+.orbit-hint { font: 500 .66rem/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); display: inline-flex; gap: .6rem; align-items: center; }
+.orbit-hint::before { content: ""; width: 18px; height: 18px; border: 1px dashed var(--cyan); border-radius: 50%; }
+
+/* let drags reach the canvas around the hero copy and the contact console */
+#hover .hero { pointer-events: none; }
+#hover .hero .copy { pointer-events: auto; }
+#comms .console { pointer-events: none; }
+#comms .console :is(a, button, code, .avatar) { pointer-events: auto; }
+
+/* callout pins */
+#pins { position: fixed; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; }
+.pin { position: absolute; left: 0; top: 0; opacity: 0; visibility: hidden; will-change: transform; }
+.pin .dot { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border: 1.5px solid var(--orange); border-radius: 50%; background: rgba(7, 10, 15, .7); pointer-events: auto; cursor: pointer; }
+.pin .dot::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--orange); }
+.pin .stem { position: absolute; top: 0; width: 54px; border-top: 1px dashed var(--cyan); }
+.pin.r .stem { left: 7px; }
+.pin.l .stem { right: 7px; }
+.pin .lab { position: absolute; top: -1.05rem; width: max-content; max-width: 320px; pointer-events: auto; cursor: default; padding: .15rem 0; }
+.pin.r .lab { left: 68px; text-align: left; }
+.pin.l .lab { right: 68px; text-align: right; }
+.pin .lab small { display: block; font: 500 .62rem/1.3 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--orange); }
+.pin .lab b { display: block; font: 500 .95rem/1.3 var(--display); color: var(--fg); }
+.pin .lab em { display: block; font: 400 .66rem/1.4 var(--mono); letter-spacing: .06em; color: var(--cyan); font-style: normal; }
+.pin.on .dot { background: var(--orange); box-shadow: 0 0 0 5px rgba(255, 90, 31, .25); }
+.pin.on .dot::after { background: var(--bg); }
+.pin.on .stem { border-top-style: solid; }
+
+#toast { position: fixed; z-index: 8; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 74px); transform: translate(-50%, 12px); opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s; padding: .8rem 1rem; max-width: min(26rem, calc(100vw - 32px)); background: rgba(12, 17, 25, .92); border: 1px solid var(--line-strong); font: 400 .72rem/1.5 var(--mono); color: var(--fg); }
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* ---------- narrow screens ---------- */
+@media (max-width: 899px) {
+  .split { flex-direction: column; align-items: stretch; gap: 3rem; }
+  .split .hud, .hud { width: 100%; }
+  .right, .log + .log { margin-left: 0; }
+  .leader { display: none; }
+  .edu { grid-template-columns: 1fr; }
+  .hud { background: rgba(10, 15, 22, .78); }
+  .hero { align-items: flex-end; padding-block: 5rem 4rem; }
+  .hero .copy { gap: 1rem; }
+  .hero h1 { font-size: clamp(2.8rem, 15vw, 4.4rem); }
+  .hero h1 span { display: inline; }
+  .hero .sub { font-size: .98rem; }
+  #top nav a .t { display: none; }
+  .pin .stem { width: 24px; }
+  .pin.r .lab { left: 36px; }
+  .pin.l .lab { right: 36px; }
+  .pin .lab b { font-size: .8rem; }
+  .pin .lab small, .pin .lab em { font-size: .55rem; }
+  .g-head { display: none; }
+  .g-tick span { display: none; }
+  #gauge { width: 1.6rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+}
+</style>
+
+<div id="bg" aria-hidden="true"></div>
+<canvas id="gl" aria-hidden="true"></canvas>
+<div id="scrim" aria-hidden="true"></div>
+<p id="nogl">WebGL is not available in this browser, so the 3D drone is hidden. The portfolio text below still works.</p>
+
+<header id="top">
+  <a class="brand" href="#hover" data-go="hover" aria-label="Back to top">BOBBY KUMAR <i>//</i> AERO</a>
+  <nav aria-label="Jump to section">
+    <a href="#airframe" data-go="airframe"><span class="n">01</span><span class="t">Airframe</span></a>
+    <a href="#aero" data-go="aero"><span class="n">02</span><span class="t">Aero</span></a>
+    <a href="#cad" data-go="cad"><span class="n">03</span><span class="t">CAD</span></a>
+    <a href="#avionics" data-go="avionics"><span class="n">04</span><span class="t">Avionics</span></a>
+    <a href="#leadership" data-go="leadership"><span class="n">05</span><span class="t">Leadership</span></a>
+    <a href="#comms" data-go="comms"><span class="n">06</span><span class="t">Contact</span></a>
+  </nav>
+</header>
+
+<aside id="gauge" aria-label="Flight phase and scroll gauge">
+  <div class="g-head"><b id="gPhase">00 HOVER</b>ALT <em id="gAlt">000</em> M · <em id="gPct">0</em>%</div>
+  <div class="g-track"><div class="g-fill" id="gFill"></div><div class="g-mk" id="gMk"></div></div>
+</aside>
+
+<div id="pins" aria-hidden="false">
+  <div class="pin" data-key="airframe"><span class="dot" tabindex="0" aria-label="Airframe: CAD/CAM"></span><span class="stem"></span><div class="lab"><small>Airframe // CAD/CAM</small><b>Fusion 360, Autodesk Inventor</b></div></div>
+  <div class="pin" data-key="fc"><span class="dot" tabindex="0" aria-label="Flight controller PCB: Programming"></span><span class="stem"></span><div class="lab"><small>Flight Controller PCB // Programming</small><b>Python, C, C++</b><em>Current focus: GPS-Denied UAV Systems</em></div></div>
+  <div class="pin" data-key="motors"><span class="dot" tabindex="0" aria-label="Motors and chassis: Hardware and manufacturing"></span><span class="stem"></span><div class="lab"><small>Motors &amp; Chassis // Hardware &amp; Mfg</small><b>FDM 3D Printing, Soldering, Drone/UAV Assembly</b></div></div>
+  <div class="pin" data-key="telem"><span class="dot" tabindex="0" aria-label="Telemetry module: Analysis and documentation"></span><span class="stem"></span><div class="lab"><small>Telemetry Module // Analysis &amp; Docs</small><b>LaTeX, Excel, PowerPoint</b></div></div>
+</div>
+
+<div id="ctl">
+  <button class="seg" id="tgExplode" type="button" aria-pressed="false" aria-label="Toggle exploded view"><span data-v="explode">Explode</span><span data-v="assemble">Assemble</span></button>
+  <button class="seg" id="tgWire" type="button" aria-pressed="false" aria-label="Toggle wireframe"><span data-v="wire">Wireframe</span><span data-v="shaded">Shaded</span></button>
+</div>
+
+<main id="flight">
+
+  <!-- 00 HOVER -->
+  <section class="sec" id="hover" data-phase="0">
+    <div class="in">
+      <div class="hero">
+        <div class="copy">
+          <p class="tag">NIT DELHI • B.TECH AEROSPACE ENGINEERING • 28.81°N, 77.13°E</p>
+          <h1><span>Bobby</span><span>Kumar</span></h1>
+          <p class="sub">Engineering custom UAV airframes, high-fidelity multi-part CAD assemblies, and researching GPS-denied autonomous flight.</p>
+          <div class="strip" role="list">
+            <span role="listitem"><b>NIDAR 2025</b>IGNITE PRIZE (<em style="color:var(--orange);font-style:normal">₹1 LAKH</em>)</span>
+            <span role="listitem"><b>50+</b>PART CAD ASSEMBLIES</span>
+            <span role="listitem"><b>7.36 / 10</b>CGPA</span>
+          </div>
+          <div class="cta">
+            <a class="btn primary" href="#airframe" data-go="airframe">Initiate Scroll Flight <span class="arr" aria-hidden="true">↓</span></a>
+            <a class="btn" href="#" id="resume" data-placeholder="resume">Resume</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 01 AIRFRAME -->
+  <section class="sec" id="airframe" data-phase="1">
+    <div class="in">
+      <article class="hud right">
+        <span class="leader" aria-hidden="true"></span>
+        <span class="badge">HONOR // NATIONAL AWARD</span>
+        <h2>IGNITE Prize Winner — NIDAR 2025 (₹1 Lakh INR)</h2>
+        <h3>Disaster Management Drone Development</h3>
+        <p>Engineered custom airframes for two distinct platforms—a <b>Surveillance Variant</b> and a <b>Logistics Variant</b>. Optimized structural geometry for high payload-to-weight ratios, rapid disaster-zone deployment, real-time situational awareness, and delivery integration.</p>
+        <a class="more" href="https://www.instagram.com/p/DT-_o0ok5Ex/" target="_blank" rel="noopener">View the award post ↗</a>
+        <!-- SWAP IMAGE: replace the .ph contents with <img src="data:image/jpeg;base64,..." alt="NIDAR 2025 prototype"> -->
+        <details class="media">
+          <summary><span>Media preview</span><i aria-hidden="true"></i></summary>
+          <figure class="slot"><div class="ph"></div><figcaption>[SWAP IMAGE: NIDAR 2025 Prototype / Award Photo]</figcaption></figure>
+        </details>
+      </article>
+    </div>
+  </section>
+
+  <!-- 02 AERODYNAMICS -->
+  <section class="sec" id="aero" data-phase="2">
+    <div class="in">
+      <article class="hud">
+        <span class="badge">RESEARCH // ONGOING</span>
+        <h2>Sports Aerodynamics Analysis</h2>
+        <p>Investigating aerodynamic flow behavior around sports projectiles (cricket balls and golf balls), analyzing the effects of spin rate, diameter, cricket-ball seam orientation, and golf-ball dimple geometry on boundary layers and drag/lift performance.</p>
+        <div class="rows" aria-label="Study parameters">
+          <div><span>PROJECTILES</span><b>Cricket ball · Golf ball</b></div>
+          <div><span>VARIABLES</span><b>Spin rate · Diameter · Seam · Dimples</b></div>
+          <div><span>OUTPUTS</span><b>Boundary layer · Drag · Lift</b></div>
+        </div>
+        <details class="media">
+          <summary><span>Media preview</span><i aria-hidden="true"></i></summary>
+          <figure class="slot"><div class="ph"></div><figcaption>[SWAP IMAGE: CFD / Airflow Streamline Plot]</figcaption></figure>
+        </details>
+      </article>
+    </div>
+  </section>
+
+  <!-- 03 EXPLODED CAD -->
+  <section class="sec" id="cad" data-phase="3">
+    <div class="in">
+      <div class="split">
+        <article class="hud">
+          <span class="badge">MECHANICAL CAD // 50+ COMPONENTS</span>
+          <h2>Vertical Steam Engine: 2D to 3D CAD Modeling</h2>
+          <p>Translated complex 2D engineering blueprints into a complete 3D digital twin in <b>Autodesk Inventor</b>—modeled 50+ individual mechanical parts and executed full multi-part assembly for mechanical clearance, fitment, and functional integrity.</p>
+        </article>
+        <article class="hud">
+          <span class="badge">ASSEMBLY // INVENTOR</span>
+          <div class="rows" aria-label="Assembly checks">
+            <div><span>SOURCE</span><b>2D technical drawings</b></div>
+            <div><span>OUTPUT</span><b>3D digital twin</b></div>
+            <div><span>PARTS MODELED</span><b>50+</b></div>
+            <div><span>CHECKED FOR</span><b>Clearance · Fitment · Function</b></div>
+          </div>
+          <a class="more" href="https://www.linkedin.com/in/jeegrandmaster/details/projects/" target="_blank" rel="noopener">View the project ↗</a>
+          <details class="media">
+            <summary><span>Media preview</span><i aria-hidden="true"></i></summary>
+            <figure class="slot"><div class="ph"></div><figcaption>[SWAP IMAGE: Inventor Exploded View Render]</figcaption></figure>
+          </details>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 AVIONICS -->
+  <section class="sec" id="avionics" data-phase="4">
+    <div class="in">
+      <div class="hint">
+        <p class="tag">SUBSYSTEM CALLOUTS // SKILLS &amp; EDUCATION</p>
+        <h2>Every part has a toolchain.</h2>
+        <p class="k">Hover or tap a pin to isolate that subsystem on the airframe.</p>
+      </div>
+      <div class="edu">
+        <div>
+          <span class="lbl">Education Track</span>
+          <h3>National Institute of Technology Delhi (NIT Delhi)</h3>
+          <p><b>B.Tech Aerospace Engineering</b> (2024–Present) | CGPA: <b>7.36 / 10.0</b> (till 4th Sem)</p>
+          <p>Key coursework: Fluid Dynamics, Thermodynamics, Aerodynamics, Materials Science, Engineering Graphics, Calculus &amp; Differential Equations.</p>
+        </div>
+        <div class="earlier">
+          <span class="lbl">Earlier</span>
+          <p><b>Class XII</b> (CBSE, 2023) — 81.6%</p>
+          <p><b>Class X</b> (CBSE, 2021) — 89.4%</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 05 LEADERSHIP -->
+  <section class="sec" id="leadership" data-phase="5">
+    <div class="in">
+      <div class="logs">
+        <article class="hud log">
+          <span class="when">LOG // EVENT · OCT 2026</span>
+          <h2>NIRMITI CADathon (Oct 2026)</h2>
+          <p>Organized a <b>SOLIDWORKS-sponsored</b> inter-college CAD speed-modeling competition with <b>46 participants</b> from DTU, NSUT, GGSIPU, G.L. Bajaj, and more.</p>
+          <a class="more" href="https://lnkd.in/p/giYSx4Ki" target="_blank" rel="noopener">View the event post ↗</a>
+          <details class="media">
+            <summary><span>Media preview</span><i aria-hidden="true"></i></summary>
+            <figure class="slot"><div class="ph"></div><figcaption>[SWAP IMAGE: Event Photo]</figcaption></figure>
+          </details>
+        </article>
+        <article class="hud log">
+          <span class="when">LOG // WORKSHOP · FEB 2026</span>
+          <h2>Workshop Lead: CAD for Beginners (Feb 2026)</h2>
+          <p>Led a hands-on <b>Fusion 360</b> workshop for aerospace &amp; mechanical undergrads, mentoring <b>20+ participants</b> from design to prototype.</p>
+          <a class="more" href="https://www.instagram.com/p/DUWJqywE-pS/" target="_blank" rel="noopener">View the workshop post ↗</a>
+          <details class="media">
+            <summary><span>Media preview</span><i aria-hidden="true"></i></summary>
+            <figure class="slot"><div class="ph"></div><figcaption>[SWAP IMAGE: Workshop Photo]</figcaption></figure>
+          </details>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- 06 COMMS -->
+  <section class="sec" id="comms" data-phase="6">
+    <div class="in">
+      <div class="console">
+        <span class="badge">06 // ESTABLISH COMMS</span>
+        <h2>LET'S BUILD SOMETHING THAT FLIES.</h2>
+        <div class="mail">
+          <code id="emailText">Bokumar40@gmail.com</code>
+          <button class="btn primary" id="copyEmail" type="button">Copy email</button>
+        </div>
+        <div class="cta" style="justify-content:center">
+          <a class="btn" href="https://www.linkedin.com/in/jeegrandmaster/" target="_blank" rel="noopener">LinkedIn Profile ↗</a>
+        </div>
+        <!-- SWAP IMAGE: put <img src="data:image/jpeg;base64,..." alt="Bobby Kumar"> inside .avatar -->
+        <div class="avatar-wrap"><div class="avatar" role="img" aria-label="Portrait placeholder">BK</div><small>[SWAP IMAGE: Bobby Portrait]</small></div>
+        <span class="orbit-hint">Drag the drone to orbit</span>
+        <p class="foot">NIT Delhi • 28.81°N, 77.13°E • End of flight</p>
+      </div>
+    </div>
+  </section>
+
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function () {
+'use strict';
+
+/* =====================================================================
+   BOBBY KUMAR // AERO : scroll-driven 3D portfolio
+   Editable hooks:
+     LINKS.resume ........ put your resume PDF URL here
+     buildDrone() ........ "SWAP WITH CUSTOM .GLB MODEL HERE"
+     .slot .ph ........... drop an <img> in each media slot
+   ===================================================================== */
+const LINKS = { resume: '' };
+
+const $ = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smoother = (t) => t * t * t * (t * (t * 6 - 15) + 10);
+const reduce = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+/* shared input state (filled by the UI section below) */
+const input = { mx: 0, my: 0, tmx: 0, tmy: 0, dAz: 0, dEl: 0, dragging: false };
+/* shared choreography state (filled by the animation section) */
+const ui = { manualEx: null, wire: false, hover: null, tapped: null, phase: 0 };
+
+/* ---------------------------------------------------------------------
+   WebGL context
+   --------------------------------------------------------------------- */
+let renderer = null, scene = null, camera = null, root = null, floor = null;
+const U = { uTime: { value: 0 }, uStream: { value: 0 }, uFlow: { value: 0 }, uPR: { value: 1 } };
+const mats = {};
+const meshes = [];                       /* meshes whose material is swapped in wireframe mode */
+const leds = [];
+const HL = { airframe: [], payload: [], fc: [], motors: [], telem: [], rotors: [] };
+const HLL = { airframe: [], payload: [], fc: [], motors: [], telem: [], rotors: [] };
+const hl = { airframe: 0, payload: 0, fc: 0, motors: 0, telem: 0, rotors: 0 };
+const parts = [];
+const anchors = {};
+const rotors = [];
+const extras = { gimbal: null, ring: null, wireMat: null, discMats: [], dashMat: null, dashPts: null, flowPts: null };
+let maxAniso = 4;
+
+function initRenderer() {
+  const canvas = $('#gl');
+  renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setClearColor(0x000000, 0);
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.15;
+  maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  U.uPR.value = renderer.getPixelRatio();
+
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(36, 1, 0.1, 120);
+
+  /* soft studio environment so the metals have something to reflect */
+  try {
+    const pm = new THREE.PMREMGenerator(renderer);
+    const es = new THREE.Scene();
+    es.add(new THREE.Mesh(new THREE.BoxGeometry(30, 30, 30), new THREE.MeshBasicMaterial({ color: 0x0a1018, side: THREE.BackSide })));
+    const panel = (w, h, x, y, z, hex, k) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(hex).multiplyScalar(k), side: THREE.DoubleSide }));
+      m.position.set(x, y, z); m.lookAt(0, 0, 0); es.add(m);
+    };
+    panel(10, 5, -8, 9, 7, 0xffffff, 7);
+    panel(14, 2, 9, 4, -8, 0x6fc4ff, 5);
+    panel(8, 8, 0, -10, 3, 0xff7a45, 1.6);
+    panel(18, 1.6, 0, 11, -4, 0xffffff, 3.5);
+    panel(3, 10, 11, 0, 6, 0xdfeeff, 3);
+    scene.environment = pm.fromScene(es, 0.03).texture;
+    pm.dispose();
+  } catch (e) { /* lights below still light the scene */ }
+
+  scene.add(new THREE.HemisphereLight(0xa9c4e4, 0x0a0d12, 0.55));
+  const key = new THREE.DirectionalLight(0xffffff, 1.7); key.position.set(-5, 9, 7); scene.add(key);
+  const rim = new THREE.DirectionalLight(0x5ec3ff, 1.5); rim.position.set(7, 3, -8); scene.add(rim);
+  const warm = new THREE.DirectionalLight(0xff7a45, 0.55); warm.position.set(2, -6, 4); scene.add(warm);
+
+  root = new THREE.Group();
+  root.rotation.order = 'YXZ';
+  scene.add(root);
+
+  /* CAD floor: polar grid under the drone */
+  floor = new THREE.PolarGridHelper(8, 16, 8, 96, 0x1d3a52, 0x16293a);
+  floor.position.y = -4.6;
+  floor.material.transparent = true;
+  floor.material.opacity = 0.55;
+  floor.material.depthWrite = false;
+  scene.add(floor);
+}
+
+/* ---------------------------------------------------------------------
+   Procedural textures and materials (zero external assets)
+   --------------------------------------------------------------------- */
+function canvasTex(w, h, draw, srgb) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = maxAniso;
+  if (srgb) t.encoding = THREE.sRGBEncoding;
+  return t;
+}
+function drawCarbon(g, w, h) {
+  g.fillStyle = '#0a0d12'; g.fillRect(0, 0, w, h);
+  const n = 8, s = w / n;
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    const x = i * s, y = j * s, a = (i + j) % 2 === 0;
+    const gr = g.createLinearGradient(x, y, x + s, y + s);
+    if (a) { gr.addColorStop(0, '#222932'); gr.addColorStop(0.5, '#0f1318'); gr.addColorStop(1, '#1b2129'); }
+    else { gr.addColorStop(0, '#161b22'); gr.addColorStop(0.5, '#080a0e'); gr.addColorStop(1, '#131820'); }
+    g.fillStyle = gr; g.fillRect(x + 1, y + 1, s - 2, s - 2);
+    g.strokeStyle = 'rgba(255,255,255,.055)'; g.lineWidth = 1;
+    for (let k = 1; k < 4; k++) {
+      g.beginPath();
+      if (a) { g.moveTo(x, y + k * s / 4); g.lineTo(x + s, y + k * s / 4); }
+      else { g.moveTo(x + k * s / 4, y); g.lineTo(x + k * s / 4, y + s); }
+      g.stroke();
+    }
+  }
+}
+function drawBrushed(g, w, h) {
+  g.fillStyle = '#808080'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 1100; i++) {
+    const v = 90 + Math.floor(Math.random() * 90);
+    g.strokeStyle = 'rgba(' + v + ',' + v + ',' + v + ',.35)';
+    const x = Math.random() * w, y = Math.random() * h;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + 20 + Math.random() * 140, y); g.stroke();
+  }
+}
+function drawLipo(g, w, h) {
+  g.fillStyle = '#0e131a'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#FF5A1F'; g.fillRect(0, h * 0.8, w, h * 0.06);
+  g.fillStyle = '#E8EDF3'; g.font = '700 58px "JetBrains Mono", monospace'; g.fillText('LiPo 4S', 28, 86);
+  g.fillStyle = '#9AA6B6'; g.font = '500 30px "JetBrains Mono", monospace'; g.fillText('1500mAh  14.8V  100C', 28, 134);
+  g.fillStyle = '#38BDF8'; g.fillRect(w - 120, 30, 92, 6);
+}
+function glowTex() {
+  return canvasTex(64, 64, function (g) {
+    const r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.28, 'rgba(255,255,255,.45)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+  }, true);
+}
+function buildMaterials() {
+  const carbonMap = canvasTex(256, 256, drawCarbon, true);
+  const armMap = carbonMap.clone(); armMap.needsUpdate = true; armMap.repeat.set(0.25, 2.2);
+  const bump = canvasTex(256, 256, drawBrushed, false);
+  const lipoMap = canvasTex(512, 192, drawLipo, true); lipoMap.wrapS = lipoMap.wrapT = THREE.ClampToEdgeWrapping;
+  mats.glow = glowTex();
+  mats.carbon = new THREE.MeshStandardMaterial({ map: carbonMap, color: 0xffffff, metalness: 0.35, roughness: 0.42, envMapIntensity: 1.1 });
+  mats.carbonArm = new THREE.MeshStandardMaterial({ map: armMap, color: 0xffffff, metalness: 0.35, roughness: 0.38, envMapIntensity: 1.1 });
+  mats.titanium = new THREE.MeshStandardMaterial({ color: 0xa4adb8, metalness: 0.94, roughness: 0.36, bumpMap: bump, bumpScale: 0.5, envMapIntensity: 1.35 });
+  mats.steel = new THREE.MeshStandardMaterial({ color: 0x4a525c, metalness: 0.9, roughness: 0.45, envMapIntensity: 1.1 });
+  mats.copper = new THREE.MeshStandardMaterial({ color: 0xc2692f, metalness: 1, roughness: 0.26, envMapIntensity: 1.5 });
+  mats.gold = new THREE.MeshStandardMaterial({ color: 0xd9ac4e, metalness: 1, roughness: 0.3, envMapIntensity: 1.3 });
+  mats.pcb = new THREE.MeshStandardMaterial({ color: 0x0f2c27, metalness: 0.2, roughness: 0.5, envMapIntensity: 0.9 });
+  mats.black = new THREE.MeshStandardMaterial({ color: 0x151a21, metalness: 0.3, roughness: 0.55, envMapIntensity: 1 });
+  mats.white = new THREE.MeshStandardMaterial({ color: 0xdfe5ec, metalness: 0.05, roughness: 0.6 });
+  mats.yellow = new THREE.MeshStandardMaterial({ color: 0xe0b100, metalness: 0.1, roughness: 0.5 });
+  mats.orange = new THREE.MeshStandardMaterial({ color: 0xff5a1f, metalness: 0.55, roughness: 0.34, envMapIntensity: 1.2 });
+  mats.rubber = new THREE.MeshStandardMaterial({ color: 0xff5a1f, metalness: 0, roughness: 0.8 });
+  mats.lipoSide = new THREE.MeshStandardMaterial({ map: lipoMap, metalness: 0.1, roughness: 0.55 });
+  mats.lipoDark = new THREE.MeshStandardMaterial({ color: 0x0e131a, metalness: 0.1, roughness: 0.6 });
+  mats.glass = new THREE.MeshPhysicalMaterial({ color: 0x06101c, metalness: 0.2, roughness: 0.04, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 2 });
+  mats.blade = new THREE.MeshPhysicalMaterial({ color: 0x2b3440, metalness: 0.15, roughness: 0.38, transparent: true, opacity: 0.66, side: THREE.DoubleSide, clearcoat: 0.6, envMapIntensity: 1.2 });
+  extras.wireMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true, transparent: true, opacity: 0.55 });
+}
+
+/* ---------------------------------------------------------------------
+   Small build helpers
+   --------------------------------------------------------------------- */
+function add(parent, geom, mat, x, y, z, keep) {
+  const m = new THREE.Mesh(geom, mat);
+  m.position.set(x || 0, y || 0, z || 0);
+  parent.add(m);
+  if (!keep) meshes.push(m);
+  return m;
+}
+const box = (p, w, h, d, mat, x, y, z) => add(p, new THREE.BoxGeometry(w, h, d), mat, x, y, z);
+const cyl = (p, rt, rb, h, mat, x, y, z, seg, open) => add(p, new THREE.CylinderGeometry(rt, rb, h, seg || 24, 1, !!open), mat, x, y, z);
+
+/* orange CAD outline that fades in when a subsystem is highlighted */
+function outline(mesh, group, ang) {
+  const eg = new THREE.EdgesGeometry(mesh.geometry, ang || 25);
+  const m = new THREE.LineBasicMaterial({ color: 0xff5a1f, transparent: true, opacity: 0, depthTest: false, depthWrite: false });
+  const l = new THREE.LineSegments(eg, m);
+  l.renderOrder = 20; l.frustumCulled = false; l.visible = false;
+  mesh.add(l);
+  HL[group].push(m); HLL[group].push(l);
+  return l;
+}
+/* register an assembly that moves along `dir` in the exploded view */
+function addPart(obj, dir, delay) {
+  obj.userData.base = obj.position.clone();
+  obj.userData.dir = dir.clone();
+  obj.userData.delay = delay || 0;
+  root.add(obj);
+  parts.push(obj);
+  return obj;
+}
+function addLed(parent, x, y, z, hex, rate, size, sprite) {
+  const color = new THREE.Color(hex);
+  const m = new THREE.MeshBasicMaterial({ color: color.clone() });
+  const s = add(parent, new THREE.SphereGeometry(size || 0.03, 12, 10), m, x, y, z, true);
+  let sm = null;
+  if (sprite) {
+    sm = new THREE.SpriteMaterial({ map: mats.glow, color: color, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0.9 });
+    const sp = new THREE.Sprite(sm); sp.scale.set(sprite, sprite, 1); sp.position.set(x, y, z); parent.add(sp);
+  }
+  leds.push({ m: m, base: color.clone(), sm: sm, rate: rate || 2, ph: Math.random() * 6 });
+  return s;
+}
+
+/* ---------------------------------------------------------------------
+   THE QUADCOPTER (procedural, forward = +Z, up = +Y, 1 unit = 1 dm)
+
+   // SWAP WITH CUSTOM .GLB MODEL HERE
+   To use your Fusion 360 / Inventor export instead of this model:
+     1. Export a .glb and either embed it as a base64 data: URI or publish it
+        next to this page and fetch it by relative URL.
+     2. Add GLTFLoader (cdnjs: three.js r128, examples/js/loaders/GLTFLoader.js).
+     3. In the loader callback, call root.add(gltf.scene) and register each
+        movable node with addPart(node, new THREE.Vector3(dx, dy, dz), delay),
+        where (dx, dy, dz) is how far it travels in the exploded view.
+     4. Skip the rest of this function (or delete it). Pins, airflow, scroll
+        choreography and the toggles keep working with the parts you register.
+        Re-point anchors.airframe / fc / motors / telem at your own nodes.
+   --------------------------------------------------------------------- */
+function buildDrone() {
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const ARM_ANG = [Math.PI / 4, 3 * Math.PI / 4, 5 * Math.PI / 4, 7 * Math.PI / 4];
+  const ARM_END = 2.35;
+
+  function plateShape(hw, hl, ch, holes) {
+    const s = new THREE.Shape();
+    s.moveTo(-hw + ch, -hl); s.lineTo(hw - ch, -hl); s.lineTo(hw, -hl + ch); s.lineTo(hw, hl - ch);
+    s.lineTo(hw - ch, hl); s.lineTo(-hw + ch, hl); s.lineTo(-hw, hl - ch); s.lineTo(-hw, -hl + ch); s.closePath();
+    (holes || []).forEach(function (h) { const p = new THREE.Path(); p.absarc(h[0], h[1], h[2], 0, Math.PI * 2, true); s.holes.push(p); });
+    return s;
+  }
+  function plateGeo(shape, th) {
+    const g = new THREE.ExtrudeGeometry(shape, { depth: th, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.01, bevelSegments: 1, curveSegments: 14 });
+    g.rotateX(-Math.PI / 2); g.translate(0, -th / 2, 0);
+    return g;
+  }
+  const holes4 = (r, a) => [[a, a, r], [-a, a, r], [a, -a, r], [-a, -a, r]];
+
+  /* ---- chassis plates ---- */
+  const bottom = new THREE.Group(); bottom.position.set(0, -0.13, 0);
+  const bm = add(bottom, plateGeo(plateShape(0.95, 1.35, 0.42, holes4(0.045, 0.4).concat([[0.62, 0.95, 0.05], [-0.62, 0.95, 0.05], [0.62, -0.95, 0.05], [-0.62, -0.95, 0.05]])), 0.06), mats.carbon);
+  outline(bm, 'airframe');
+  addPart(bottom, V(0, -0.35, 0), 0.16);
+
+  const mid = new THREE.Group(); mid.position.set(0, 0.13, 0);
+  const mm = add(mid, plateGeo(plateShape(0.95, 1.35, 0.42, holes4(0.045, 0.4)), 0.06), mats.carbon);
+  box(mid, 0.7, 0.012, 0.05, mats.orange, 0, 0.036, 1.02);
+  outline(mm, 'airframe');
+  const aAir = new THREE.Object3D(); aAir.position.set(0.7, 0.04, 0.85); mid.add(aAir); anchors.airframe = aAir;
+  addPart(mid, V(0, 0.3, 0), 0.14);
+
+  /* ---- arms, motors, rotors ---- */
+  function bladeGeo(dir) {
+    const s = new THREE.Shape();
+    s.moveTo(0.1, -0.07); s.bezierCurveTo(0.35, -0.17, 0.85, -0.22, 1.22, -0.05);
+    s.bezierCurveTo(1.27, 0.0, 1.27, 0.06, 1.2, 0.07);
+    s.bezierCurveTo(0.8, 0.14, 0.45, 0.16, 0.1, 0.07); s.lineTo(0.1, -0.07);
+    const g = new THREE.ExtrudeGeometry(s, { depth: 0.014, bevelEnabled: false });
+    g.rotateX(-Math.PI / 2); g.rotateX(dir * 0.26);
+    return g;
+  }
+  ARM_ANG.forEach(function (ang, i) {
+    const dx = Math.sin(ang), dz = Math.cos(ang);
+    const front = (i === 0 || i === 3);
+    const dirSpin = (i % 2 === 0) ? 1 : -1;
+
+    /* carbon arm tube + titanium clamp */
+    const arm = new THREE.Group();
+    const am = add(arm, new THREE.BoxGeometry(0.3, 0.2, 2.35), mats.carbonArm, dx * 1.325, 0, dz * 1.325); am.rotation.y = ang;
+    outline(am, 'airframe', 20);
+    const cl = add(arm, new THREE.BoxGeometry(0.38, 0.27, 0.14), mats.titanium, dx * 1.75, 0, dz * 1.75); cl.rotation.y = ang;
+    addPart(arm, V(dx * 0.6, 0, dz * 0.6), 0.18);
+
+    /* brushless motor: stator with copper windings (stays on the arm) */
+    const st = new THREE.Group(); st.position.set(dx * ARM_END, 0.15, dz * ARM_END);
+    cyl(st, 0.34, 0.34, 0.05, mats.titanium, 0, -0.025, 0, 40);
+    const core = cyl(st, 0.16, 0.16, 0.14, mats.steel, 0, 0.07, 0, 24);
+    outline(core, 'motors');
+    for (let k = 0; k < 12; k++) {
+      const a = k / 12 * Math.PI * 2;
+      const c = box(st, 0.12, 0.13, 0.07, mats.copper, Math.cos(a) * 0.2, 0.07, Math.sin(a) * 0.2);
+      c.rotation.y = -a;
+    }
+    const ring = add(st, new THREE.TorusGeometry(0.215, 0.032, 10, 36), mats.copper, 0, 0.015, 0); ring.rotation.x = Math.PI / 2;
+    for (let k = 0; k < 4; k++) {
+      const a = k * Math.PI / 2 + Math.PI / 4;
+      cyl(st, 0.018, 0.018, 0.02, mats.steel, Math.cos(a) * 0.27, 0.01, Math.sin(a) * 0.27, 10);
+    }
+    addLed(st, -dx * 0.5, -0.02, -dz * 0.5, front ? 0xff5a1f : 0x38bdf8, 1.4 + i * 0.2, 0.045, 0.6);
+    addPart(st, V(dx * 1.5, 0, dz * 1.5), 0.24);
+
+    /* rotor bell + spinning propeller */
+    const bp = new THREE.Group(); bp.position.set(dx * ARM_END, 0.15, dz * ARM_END);
+    const spin = new THREE.Group(); bp.add(spin);
+    const bell = cyl(spin, 0.29, 0.29, 0.26, mats.titanium, 0, 0.13, 0, 44);
+    outline(bell, 'motors');
+    [0.04, 0.215].forEach(function (y) { const r = add(spin, new THREE.TorusGeometry(0.29, 0.012, 8, 44), mats.titanium, 0, y, 0); r.rotation.x = Math.PI / 2; });
+    box(spin, 0.07, 0.02, 0.025, mats.orange, 0.2, 0.265, 0);
+    cyl(spin, 0.035, 0.035, 0.1, mats.steel, 0, 0.3, 0, 12);
+    cyl(spin, 0.09, 0.09, 0.05, mats.orange, 0, 0.3, 0, 24);
+    cyl(spin, 0.055, 0.055, 0.05, mats.orange, 0, 0.375, 0, 6);
+    const bg = bladeGeo(dirSpin);
+    const b1 = add(spin, bg, mats.blade, 0, 0.325, 0);
+    const b2 = add(spin, bg, mats.blade, 0, 0.325, 0); b2.rotation.y = Math.PI;
+    outline(b1, 'rotors', 10); outline(b2, 'rotors', 10);
+    box(spin, 0.07, 0.024, 0.12, mats.orange, 1.2, 0.34, 0);
+    box(spin, 0.07, 0.024, 0.12, mats.orange, -1.2, 0.34, 0);
+    /* motion-blur disc (not part of the spinning group) */
+    const dm = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.05, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const dg = new THREE.CircleGeometry(1.27, 64); dg.rotateX(-Math.PI / 2);
+    add(bp, dg, dm, 0, 0.335, 0, true);
+    const rm = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const rg = new THREE.RingGeometry(1.2, 1.27, 72); rg.rotateX(-Math.PI / 2);
+    add(bp, rg, rm, 0, 0.335, 0, true);
+    extras.discMats.push({ m: dm, base: 0.05 }, { m: rm, base: 0.2 });
+    rotors.push({ spin: spin, dir: dirSpin, x: dx * ARM_END, z: dz * ARM_END });
+    if (i === 3) { const a = new THREE.Object3D(); a.position.set(0.2, 0.28, 0); bp.add(a); anchors.motors = a; }
+    addPart(bp, V(dx * 1.5, 1.35, dz * 1.5), 0.3);
+  });
+
+  /* ---- avionics stack: ESC, flight controller, standoffs ---- */
+  const esc = new THREE.Group(); esc.position.set(0, 0.42, 0);
+  const em = add(esc, plateGeo(plateShape(0.5, 0.5, 0.12, holes4(0.04, 0.4)), 0.035), mats.pcb);
+  outline(em, 'fc', 20);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) box(esc, 0.11, 0.028, 0.07, mats.black, -0.3 + i * 0.2, 0.03, j ? 0.3 : -0.3);
+  cyl(esc, 0.07, 0.07, 0.14, mats.black, -0.2, 0.09, 0, 20);
+  cyl(esc, 0.071, 0.071, 0.012, mats.steel, -0.2, 0.162, 0, 20);
+  [-0.15, 0.15].forEach(function (x) { cyl(esc, 0.06, 0.06, 0.008, mats.gold, x, 0.022, -0.42, 20); });
+  addPart(esc, V(0, 0.75, 0), 0.1);
+
+  const fc = new THREE.Group(); fc.position.set(0, 0.7, 0);
+  const fm = add(fc, plateGeo(plateShape(0.46, 0.46, 0.12, holes4(0.04, 0.4)), 0.035), mats.pcb);
+  outline(fm, 'fc', 20);
+  box(fc, 0.2, 0.03, 0.2, mats.black, 0, 0.032, 0);
+  cyl(fc, 0.012, 0.012, 0.004, mats.steel, -0.07, 0.049, -0.07, 10);
+  box(fc, 0.07, 0.02, 0.07, mats.black, 0.2, 0.028, -0.18);
+  box(fc, 0.15, 0.04, 0.07, mats.steel, 0, 0.04, 0.45);
+  box(fc, 0.16, 0.05, 0.07, mats.white, -0.2, 0.045, -0.42);
+  box(fc, 0.16, 0.05, 0.07, mats.white, 0.16, 0.045, -0.42);
+  for (let i = 0; i < 5; i++) { cyl(fc, 0.02, 0.02, 0.006, mats.gold, -0.35 + i * 0.175, 0.02, 0.36, 12); cyl(fc, 0.02, 0.02, 0.006, mats.gold, -0.35 + i * 0.175, 0.02, -0.28, 12); }
+  addLed(fc, -0.36, 0.05, 0.3, 0xff5a1f, 2.2, 0.028, 0.24);
+  addLed(fc, -0.29, 0.05, 0.3, 0x38bdf8, 1.3, 0.028, 0.24);
+  addLed(fc, -0.22, 0.05, 0.3, 0x4ade80, 3.1, 0.028, 0.24);
+  const aFc = new THREE.Object3D(); aFc.position.set(0.3, 0.05, 0.3); fc.add(aFc); anchors.fc = aFc;
+  addPart(fc, V(0, 1.35, 0), 0.06);
+
+  const stand = new THREE.Group(); stand.position.set(0, 0.57, 0);
+  [[0.4, 0.4], [-0.4, 0.4], [0.4, -0.4], [-0.4, -0.4]].forEach(function (p) {
+    const s = cyl(stand, 0.032, 0.032, 0.82, mats.orange, p[0], 0, p[1], 14); outline(s, 'fc', 20);
+  });
+  addPart(stand, V(0, 1.05, 0), 0.08);
+
+  /* ---- top cover + GPS puck ---- */
+  const cover = new THREE.Group(); cover.position.set(0, 1.0, 0);
+  const cm = add(cover, plateGeo(plateShape(0.72, 0.9, 0.28, holes4(0.04, 0.4)), 0.05), mats.carbon);
+  box(cover, 0.5, 0.014, 0.05, mats.orange, 0, 0.034, 0.7);
+  outline(cm, 'airframe');
+  addPart(cover, V(0, 1.7, 0), 0);
+
+  const gps = new THREE.Group(); gps.position.set(0, 1.025, 0);
+  cyl(gps, 0.03, 0.03, 0.34, mats.black, 0, 0.17, 0, 10);
+  cyl(gps, 0.3, 0.3, 0.07, mats.black, 0, 0.4, 0, 40);
+  cyl(gps, 0.26, 0.26, 0.012, mats.carbon, 0, 0.44, 0, 40);
+  const gr = add(gps, new THREE.TorusGeometry(0.3, 0.012, 8, 48), mats.orange, 0, 0.4, 0); gr.rotation.x = Math.PI / 2;
+  box(gps, 0.08, 0.012, 0.2, mats.orange, 0, 0.452, 0);
+  addPart(gps, V(0, 2.5, 0), 0);
+
+  /* ---- telemetry radio ---- */
+  const tele = new THREE.Group(); tele.position.set(0, 0.215, -1.0);
+  const tb = box(tele, 0.5, 0.1, 0.28, mats.black, 0, 0, 0); outline(tb, 'telem', 20);
+  box(tele, 0.34, 0.012, 0.12, mats.orange, 0, 0.056, 0);
+  cyl(tele, 0.03, 0.03, 0.08, mats.gold, 0.2, 0.02, -0.18, 12);
+  const ant = cyl(tele, 0.016, 0.016, 0.55, mats.black, 0.23, 0.33, -0.19, 8); ant.rotation.z = -0.22; outline(ant, 'telem', 20);
+  addLed(tele, -0.15, 0.06, 0.08, 0x38bdf8, 1.7, 0.022, 0.2);
+  const aTe = new THREE.Object3D(); aTe.position.set(-0.2, 0.06, 0); tele.add(aTe); anchors.telem = aTe;
+  addPart(tele, V(0, 0.9, -1.6), 0.2);
+
+  /* ---- battery bay: carbon tray + LiPo + straps ---- */
+  const tray = new THREE.Group(); tray.position.set(0, -0.4, -0.15);
+  [-0.42, 0.42].forEach(function (x) { const r = box(tray, 0.04, 0.44, 1.5, mats.carbon, x, 0, 0); outline(r, 'payload', 20); });
+  const tf = box(tray, 0.88, 0.03, 1.6, mats.carbon, 0, -0.22, 0); outline(tf, 'payload', 20);
+  addPart(tray, V(0, -0.7, 0), 0.1);
+
+  const bat = new THREE.Group(); bat.position.set(0, -0.42, -0.15);
+  const bb = add(bat, new THREE.BoxGeometry(0.72, 0.38, 1.5), [mats.lipoSide, mats.lipoSide, mats.lipoDark, mats.lipoDark, mats.lipoDark, mats.lipoDark], 0, 0, 0);
+  outline(bb, 'payload', 20);
+  [-0.5, 0.35].forEach(function (z) { box(bat, 0.76, 0.42, 0.09, mats.black, 0, 0, z); });
+  box(bat, 0.14, 0.1, 0.2, mats.yellow, 0, 0.0, 0.84);
+  const w1 = cyl(bat, 0.018, 0.018, 0.35, mats.black, -0.04, 0.12, 0.7, 8); w1.rotation.x = Math.PI / 2;
+  const w2 = cyl(bat, 0.018, 0.018, 0.35, mats.orange, 0.04, 0.12, 0.7, 8); w2.rotation.x = Math.PI / 2;
+  addPart(bat, V(0, -1.9, 0), 0.05);
+
+  /* ---- camera / payload gimbal ---- */
+  const gim = new THREE.Group(); gim.position.set(0, -0.3, 1.0);
+  const gp = box(gim, 0.74, 0.04, 0.55, mats.carbon, 0, 0, 0); outline(gp, 'payload', 20);
+  [[0.28, 0.2], [-0.28, 0.2], [0.28, -0.2], [-0.28, -0.2]].forEach(function (p) { cyl(gim, 0.06, 0.06, 0.08, mats.rubber, p[0], 0.06, p[1], 14); });
+  [-0.235, 0.235].forEach(function (x) { box(gim, 0.04, 0.3, 0.07, mats.titanium, x, -0.12, 0); });
+  const piv = new THREE.Group(); piv.position.set(0, -0.22, 0); gim.add(piv); extras.gimbal = piv;
+  const gb = box(piv, 0.38, 0.3, 0.4, mats.black, 0, 0, 0); outline(gb, 'payload', 20);
+  [-0.26, 0.26].forEach(function (x) { const m = cyl(piv, 0.05, 0.05, 0.05, mats.orange, x, 0, 0, 16); m.rotation.z = Math.PI / 2; });
+  const lens = cyl(piv, 0.12, 0.12, 0.2, mats.black, 0, 0, 0.28, 28); lens.rotation.x = Math.PI / 2;
+  const gl = cyl(piv, 0.095, 0.095, 0.02, mats.glass, 0, 0, 0.385, 28); gl.rotation.x = Math.PI / 2;
+  add(piv, new THREE.TorusGeometry(0.125, 0.014, 8, 32), mats.orange, 0, 0, 0.3);
+  addLed(piv, 0.12, 0.1, 0.2, 0xff5a1f, 1.2, 0.018, 0.14);
+  addPart(gim, V(0, -1.1, 1.2), 0.1);
+
+  /* ---- landing skids (left + right) ---- */
+  [1, -1].forEach(function (sx) {
+    const sk = new THREE.Group(); sk.position.set(sx * 1.12, 0, 0);
+    const path = new THREE.CatmullRomCurve3([V(0, -1.55, -1.45), V(0, -1.75, -1.22), V(0, -1.78, 0), V(0, -1.75, 1.22), V(0, -1.55, 1.45)]);
+    const tube = add(sk, new THREE.TubeGeometry(path, 48, 0.05, 10, false), mats.carbon, 0, 0, 0);
+    outline(tube, 'motors', 30);
+    [-0.55, 0.55].forEach(function (z) {
+      const sl = cyl(sk, 0.064, 0.064, 0.4, mats.rubber, 0, -1.78, z, 14); sl.rotation.x = Math.PI / 2;
+      const T = V(-sx * 0.5, -0.2, z), B = V(0, -1.72, z);
+      const dir = B.clone().sub(T), len = dir.length();
+      const s = add(sk, new THREE.CylinderGeometry(0.04, 0.04, len, 10), mats.black, (T.x + B.x) / 2, (T.y + B.y) / 2, z);
+      s.quaternion.setFromUnitVectors(V(0, 1, 0), dir.normalize());
+      box(sk, 0.12, 0.06, 0.14, mats.titanium, T.x, T.y, T.z);
+    });
+    addPart(sk, V(sx * 0.55, -0.9, 0), 0.12);
+  });
+
+  /* ---- exploded-view alignment lines: assembled centre -> exploded centre ---- */
+  root.updateMatrixWorld(true);
+  const pts = [], c = new THREE.Vector3(), bx = new THREE.Box3();
+  parts.forEach(function (p) {
+    bx.setFromObject(p); bx.getCenter(c);
+    const d = p.userData.dir;
+    p.userData.c0 = c.clone();
+    pts.push(c.x, c.y, c.z, c.x + d.x, c.y + d.y, c.z + d.z);
+  });
+  pts.push(0, -3.3, 0, 0, 4.3, 0);
+  const lg = new THREE.BufferGeometry();
+  lg.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  const dashLines = new THREE.LineSegments(lg, new THREE.LineDashedMaterial({ color: 0x38bdf8, dashSize: 0.16, gapSize: 0.1, transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
+  dashLines.computeLineDistances(); dashLines.frustumCulled = false; dashLines.renderOrder = 15; dashLines.visible = false;
+  root.add(dashLines); extras.dashMat = dashLines.material; extras.dashObj = dashLines;
+  const pg = new THREE.BufferGeometry();
+  const pp = []; for (let i = 0; i < pts.length - 6; i++) pp.push(pts[i]);
+  pg.setAttribute('position', new THREE.Float32BufferAttribute(pp, 3));
+  const dots = new THREE.Points(pg, new THREE.PointsMaterial({ color: 0x38bdf8, size: 8, sizeAttenuation: false, map: mats.glow, transparent: true, opacity: 0, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending }));
+  dots.frustumCulled = false; dots.renderOrder = 16; dots.visible = false;
+  root.add(dots); extras.dashPts = dots;
+
+  /* ---- orange pulse ring used when the parts snap back together ---- */
+  const rg = new THREE.RingGeometry(0.9, 1.0, 96); rg.rotateX(-Math.PI / 2);
+  const ringM = new THREE.MeshBasicMaterial({ color: 0xff5a1f, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  const ringMesh = new THREE.Mesh(rg, ringM); ringMesh.visible = false; ringMesh.position.y = 0.1; root.add(ringMesh);
+  extras.ring = ringMesh;
+}
+
+/* ---------------------------------------------------------------------
+   AIRFLOW: GPU downwash particles + animated streamlines / tip vortices
+   --------------------------------------------------------------------- */
+function buildFlow() {
+  const group = new THREE.Group(); root.add(group);
+
+  /* downwash particles, animated entirely in the vertex shader */
+  const per = 170, n = per * rotors.length;
+  const pos = new Float32Array(n * 3), seed = new Float32Array(n * 4), cen = new Float32Array(n * 3);
+  let k = 0;
+  rotors.forEach(function (r) {
+    for (let i = 0; i < per; i++, k++) {
+      seed[k * 4] = Math.sqrt(Math.random()); seed[k * 4 + 1] = Math.random() * 6.283;
+      seed[k * 4 + 2] = 0.6 + Math.random() * 0.8; seed[k * 4 + 3] = Math.random();
+      cen[k * 3] = r.x; cen[k * 3 + 1] = 0.35; cen[k * 3 + 2] = r.z;
+    }
+  });
+  const pg = new THREE.BufferGeometry();
+  pg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  pg.setAttribute('aSeed', new THREE.BufferAttribute(seed, 4));
+  pg.setAttribute('aCenter', new THREE.BufferAttribute(cen, 3));
+  const pm = new THREE.ShaderMaterial({
+    uniforms: { uTime: U.uTime, uAlpha: U.uFlow, uPR: U.uPR, uSize: { value: 5 } },
+    vertexShader: [
+      'attribute vec4 aSeed; attribute vec3 aCenter;',
+      'uniform float uTime; uniform float uPR; uniform float uSize; uniform float uAlpha;',
+      'varying float vA;',
+      'void main(){',
+      '  float t = fract(aSeed.w + uTime * aSeed.z * 0.09);',
+      '  float r = aSeed.x * 1.25 * (1.0 - 0.22 * t);',
+      '  float th = aSeed.y + t * 5.0 * (0.6 + aSeed.z);',
+      '  vec3 p = aCenter + vec3(r * cos(th), 0.2 - t * 5.2, r * sin(th));',
+      '  vA = smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.5, 1.0, t)) * uAlpha;',
+      '  vec4 mv = modelViewMatrix * vec4(p, 1.0);',
+      '  gl_Position = projectionMatrix * mv;',
+      '  gl_PointSize = uSize * uPR * (14.0 / -mv.z);',
+      '}'
+    ].join('\n'),
+    fragmentShader: [
+      'varying float vA;',
+      'void main(){ float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.0, d) * vA;',
+      '  gl_FragColor = vec4(0.22, 0.74, 0.97, a); }'
+    ].join('\n'),
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+  });
+  const points = new THREE.Points(pg, pm); points.frustumCulled = false; points.renderOrder = 8;
+  group.add(points);
+
+  /* streamlines: tip-vortex helices under each rotor + free-stream lines sweeping across the blades */
+  const sp = [], st = [], ss = [];
+  function addPath(pts, s) {
+    const m = pts.length;
+    for (let i = 0; i < m - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      sp.push(a.x, a.y, a.z, b.x, b.y, b.z); st.push(i / (m - 1), (i + 1) / (m - 1)); ss.push(s, s);
+    }
+  }
+  rotors.forEach(function (r) {
+    [0, Math.PI].forEach(function (a0) {
+      [1.2, 0.72].forEach(function (R, j) {
+        const pts = [];
+        for (let i = 0; i < 100; i++) {
+          const t = i / 99, a = a0 + r.dir * t * Math.PI * 7 + j;
+          const rad = R * (1 - 0.3 * t);
+          pts.push(new THREE.Vector3(r.x + Math.cos(a) * rad, 0.35 - t * 4.2, r.z + Math.sin(a) * rad));
+        }
+        addPath(pts, Math.random());
+      });
+    });
+  });
+  for (let j = 0; j < 18; j++) {
+    const z0 = -3.1 + (j / 17) * 6.2, y0 = 0.35 + (j % 4) * 0.42, pts = [];
+    for (let i = 0; i < 150; i++) {
+      const t = i / 149, x = -6.8 + 13.6 * t;
+      let dip = 0, sw = 0;
+      rotors.forEach(function (r) {
+        const dx = x - r.x, dz = z0 - r.z, g = Math.exp(-(dx * dx + dz * dz) / 1.15);
+        dip += 1.9 * g; sw += 0.42 * g * Math.sin(dx * 5.5 + r.dir);
+      });
+      pts.push(new THREE.Vector3(x, y0 + 0.22 * Math.sin(x * 0.7 + z0) - dip, z0 + sw));
+    }
+    addPath(pts, Math.random());
+  }
+  const sg = new THREE.BufferGeometry();
+  sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
+  sg.setAttribute('aT', new THREE.Float32BufferAttribute(st, 1));
+  sg.setAttribute('aS', new THREE.Float32BufferAttribute(ss, 1));
+  const sm = new THREE.ShaderMaterial({
+    uniforms: { uTime: U.uTime, uAlpha: U.uStream },
+    vertexShader: [
+      'attribute float aT; attribute float aS; varying float vT; varying float vS;',
+      'void main(){ vT = aT; vS = aS; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }'
+    ].join('\n'),
+    fragmentShader: [
+      'uniform float uTime; uniform float uAlpha; varying float vT; varying float vS;',
+      'void main(){',
+      '  float f = fract(vT * 2.4 - uTime * 0.38 + vS);',
+      '  float a = smoothstep(0.0, 0.07, f) * (1.0 - smoothstep(0.22, 0.6, f));',
+      '  float e = smoothstep(0.0, 0.05, vT) * (1.0 - smoothstep(0.9, 1.0, vT));',
+      '  gl_FragColor = vec4(0.22, 0.74, 0.97, (0.1 + 0.9 * a) * e * uAlpha);',
+      '}'
+    ].join('\n'),
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+  });
+  const lines = new THREE.LineSegments(sg, sm); lines.frustumCulled = false; lines.renderOrder = 9;
+  group.add(lines);
+  extras.flowPts = points; extras.streams = lines;
+}
+
+/* ---------------------------------------------------------------------
+   SCROLL CHOREOGRAPHY
+   Each section has two keyframes (start and end of its hold). Between
+   sections the state eases; inside a section it moves linearly.
+   --------------------------------------------------------------------- */
+const D = {
+  px: 0, py: 0, pz: 0, ry: 0.6, rx: 0.05, rz: 0,         /* drone transform */
+  az: 0, el: 0.3, dist: 14.5, tx: 0, ty: -0.1, tz: 0,     /* camera orbit about target */
+  sx: 0.2, sy: 0,                                         /* screen shift as fraction of the viewport */
+  ex: 0, spin: 1, flow: 0.55, stream: 0,                  /* explode, rotor speed, airflow */
+  gAir: 0, gRot: 0, pins: 0                               /* highlights, callout pins */
+};
+const KN = Object.keys(D);
+const st = (o) => Object.assign({}, D, o);
+const SK = [
+  [st({ ry: 0.62, sx: 0.22 }), st({ ry: 0.8, sx: 0.22, py: 0.1 })],                                                                             /* 00 hover */
+  [st({ ry: 0.95, rz: 0.16, el: 0.2, dist: 12.5, sx: -0.2, gAir: 1, flow: 0.2 }), st({ ry: 1.15, rz: 0.2, el: 0.15, dist: 12, sx: -0.22, gAir: 1, flow: 0.2 })], /* 01 airframe */
+  [st({ ry: 0.5, el: 0.3, dist: 8.2, tx: 1.3, ty: 0.2, tz: 0.5, sx: 0.25, spin: 1.7, flow: 1, stream: 1, gRot: 0.9 }), st({ ry: 0.62, el: 0.38, dist: 7.4, tx: 1.6, ty: 0.2, tz: 0.6, sx: 0.27, spin: 1.9, flow: 1, stream: 1, gRot: 0.9 })], /* 02 rotors */
+  [st({ ry: 0.7, rx: 0.1, el: 0.22, dist: 16.5, sx: 0, ty: 0.3, ex: 1, spin: 0.12, flow: 0 }), st({ ry: 0.9, rx: 0.1, el: 0.2, dist: 16, sx: 0, ty: 0.3, ex: 1, spin: 0.12, flow: 0 })],   /* 03 exploded */
+  [st({ ry: 0.3, el: 0.3, dist: 15.5, ty: 0.3, sx: 0, ex: 1, spin: 0.12, flow: 0, pins: 1, az: -0.55 }), st({ ry: 0.3, el: 0.3, dist: 15.5, ty: 0.3, sx: 0, ex: 1, spin: 0.12, flow: 0, pins: 1, az: 0.65 })], /* 04 avionics */
+  [st({ ry: 0.5, rz: 0.4, el: 0.24, dist: 14, sx: -0.2, spin: 1.2, flow: 0.4 }), st({ ry: 0.2, rz: -0.4, el: 0.2, dist: 14, sx: 0.2, spin: 1.2, flow: 0.4 })],      /* 05 reassembly */
+  [st({ ry: 0.35, el: 1.0, dist: 21, sx: 0, sy: 0, spin: 0.9, flow: 0.6 }), st({ ry: 0.5, el: 1.05, dist: 21, sx: 0, sy: 0, spin: 0.9, flow: 0.6 })]              /* 06 comms */
+];
+const S = Object.assign({}, D);
+let keys = [], secs = [], maxScroll = 1, viewH = 1;
+
+function buildKeys() {
+  viewH = window.innerHeight;
+  maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+  const sy = window.pageYOffset || 0;
+  secs = $$('.sec').map(function (el) {
+    const r = el.getBoundingClientRect();
+    return { el: el, id: el.id, top: r.top + sy, h: r.height };
+  });
+  keys = [];
+  let prev = -1;
+  secs.forEach(function (s, i) {
+    const c = s.top + s.h / 2 - viewH / 2;
+    let pa = c - 0.16 * s.h, pb = c + 0.16 * s.h;
+    if (i === 0) { pa = 0; pb = viewH * 0.5; }
+    if (i === secs.length - 1) { pa = maxScroll - viewH * 0.4; pb = maxScroll; }
+    pa = Math.max(clamp(pa, 0, maxScroll), prev + 1); pb = Math.max(clamp(pb, 0, maxScroll), pa + 1);
+    s.anchor = clamp(c, 0, maxScroll);
+    keys.push({ p: pa, s: SK[i][0], lin: false }, { p: pb, s: SK[i][1], lin: true });
+    prev = pb;
+  });
+}
+function evalState(y) {
+  const n = keys.length;
+  if (!n) return;
+  let a, b, t;
+  if (y <= keys[0].p) { a = b = keys[0].s; t = 0; }
+  else if (y >= keys[n - 1].p) { a = b = keys[n - 1].s; t = 0; }
+  else {
+    let i = 0; while (i < n - 2 && y > keys[i + 1].p) i++;
+    a = keys[i].s; b = keys[i + 1].s;
+    t = clamp((y - keys[i].p) / Math.max(1, keys[i + 1].p - keys[i].p), 0, 1);
+    if (!keys[i + 1].lin) t = smoother(t);
+  }
+  for (let k = 0; k < KN.length; k++) { const key = KN[k]; S[key] = a[key] + (b[key] - a[key]) * t; }
+}
+
+/* ---------------------------------------------------------------------
+   Per-frame update
+   --------------------------------------------------------------------- */
+const AUTO = ['airframe', 'fc', 'motors', 'telem'];
+let smoothEx = 0, wasHigh = false, pulse = 0, ringT = -1;
+const tgt = { airframe: 0, payload: 0, rotors: 0, fc: 0, motors: 0, telem: 0 };
+const tmp = new THREE.Vector3();
+
+function triggerSnap() { pulse = 1; ringT = 0; if (extras.ring) extras.ring.visible = true; }
+
+function setWire(on) {
+  ui.wire = on;
+  meshes.forEach(function (m) {
+    if (on) { if (!m.userData.orig) m.userData.orig = m.material; m.material = extras.wireMat; }
+    else if (m.userData.orig) { m.material = m.userData.orig; }
+  });
+  floor.material.opacity = on ? 0.9 : 0.55;
+}
+
+function renderFrame(dt, t, y) {
+  evalState(y);
+  const final = ui.phase === 6;
+
+  const targetEx = ui.manualEx !== null ? ui.manualEx : S.ex;
+  smoothEx += (targetEx - smoothEx) * (1 - Math.exp(-dt * (reduce ? 30 : 3.4)));
+  if (smoothEx > 0.5) wasHigh = true;
+  if (wasHigh && smoothEx < 0.05) { wasHigh = false; triggerSnap(); }
+  S.exDisplay = smoothEx;
+
+  /* drone transform: scroll state + hover bob + mouse parallax tilt */
+  const bob = reduce ? 0 : Math.sin(t * 1.3) * 0.07 * (1 - smoothEx * 0.7);
+  root.position.set(S.px, S.py + bob, S.pz);
+  root.rotation.set(S.rx + input.my * 0.05 + (reduce ? 0 : Math.sin(t * 0.9) * 0.012), S.ry + input.mx * 0.12, S.rz + (reduce ? 0 : Math.sin(t * 1.1) * 0.015), 'YXZ');
+
+  /* exploded view */
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i], u = p.userData;
+    const e = smoother(clamp(smoothEx * 1.3 - u.delay, 0, 1));
+    p.position.copy(u.base).addScaledVector(u.dir, e);
+  }
+  const dOp = clamp(smoothEx * 1.4 - 0.1, 0, 1) * 0.7;
+  extras.dashMat.opacity = dOp; extras.dashObj.visible = dOp > 0.01;
+  extras.dashPts.material.opacity = dOp; extras.dashPts.visible = dOp > 0.01;
+
+  /* rotors */
+  const spinK = reduce ? 0.25 : 1;
+  for (let i = 0; i < rotors.length; i++) rotors[i].spin.rotation.y += rotors[i].dir * dt * 16 * S.spin * spinK;
+  const dk = clamp(S.spin, 0, 1.4);
+  extras.discMats.forEach(function (d) { d.m.opacity = d.base * dk; });
+  U.uTime.value = t;
+  U.uFlow.value = S.flow * (1 - smoothEx);
+  U.uStream.value = S.stream * (1 - smoothEx);
+
+  /* LEDs, gimbal */
+  for (let i = 0; i < leds.length; i++) {
+    const l = leds[i], p = 0.5 + 0.5 * Math.sin(t * l.rate * (final ? 1.1 : 2) + l.ph);
+    l.m.color.copy(l.base).multiplyScalar(0.3 + 0.7 * p);
+    if (l.sm) l.sm.opacity = 0.2 + 0.8 * p;
+  }
+  extras.gimbal.rotation.x = Math.sin(t * 0.7) * 0.09 + 0.05;
+
+  /* orange CAD highlights */
+  const active = ui.hover || ui.tapped || (S.pins > 0.5 ? AUTO[Math.floor(t / 2.6) % 4] : null);
+  const ps = 0.6 + 0.4 * Math.sin(t * 3.2);
+  pulse *= Math.exp(-dt * 1.5);
+  tgt.airframe = Math.max(S.gAir * ps, active === 'airframe' ? 1 : 0, pulse * 0.9);
+  tgt.payload = Math.max(S.gAir * ps, pulse * 0.9);
+  tgt.rotors = Math.max(S.gRot * (0.55 + 0.45 * Math.sin(t * 2.1)), pulse * 0.9);
+  tgt.fc = Math.max(active === 'fc' ? 1 : 0, pulse * 0.9);
+  tgt.motors = Math.max(active === 'motors' ? 1 : 0, pulse * 0.9);
+  tgt.telem = Math.max(active === 'telem' ? 1 : 0, pulse * 0.9);
+  const hk = 1 - Math.exp(-dt * 9);
+  for (const k in hl) {
+    hl[k] += (tgt[k] - hl[k]) * hk;
+    const o = hl[k] * 0.9, vis = o > 0.01;
+    for (let i = 0; i < HL[k].length; i++) { HL[k][i].opacity = o; HLL[k][i].visible = vis; }
+  }
+  S.active = active;
+
+  if (ringT >= 0) {
+    ringT += dt;
+    const s = 1 + ringT * 5;
+    extras.ring.scale.set(s, 1, s);
+    extras.ring.material.opacity = Math.max(0, 1 - ringT / 1.3) * 0.85;
+    if (ringT > 1.3) { ringT = -1; extras.ring.visible = false; }
+  }
+
+  /* camera */
+  const W = window.innerWidth, H = window.innerHeight, aspect = W / H;
+  if (!input.dragging && !final) { input.dAz *= Math.exp(-dt * 1.6); input.dEl *= Math.exp(-dt * 1.6); }
+  const az = S.az + input.dAz + input.mx * 0.05 + (final && !reduce ? Math.sin(t * 0.18) * 0.09 : 0);
+  const el = clamp(S.el + input.dEl - input.my * 0.03, -0.05, 1.5);
+  const dist = S.dist * Math.max(1, 1.1 / aspect);
+  const cp = Math.cos(el);
+  camera.position.set(S.tx + dist * cp * Math.sin(az), S.ty + dist * Math.sin(el), S.tz + dist * cp * Math.cos(az));
+  camera.lookAt(S.tx, S.ty, S.tz);
+  const narrow = clamp(aspect / 1.3, 0.3, 1);
+  const sx = S.sx * narrow, sy = S.sy + (aspect < 0.9 ? 0.26 : 0);
+  camera.aspect = aspect;
+  camera.setViewOffset(W, H, -sx * W, sy * H, W, H);
+  floor.rotation.y = t * 0.02;
+
+  renderer.render(scene, camera);
+}
+
+function projectAnchor(key, out) {
+  const a = anchors[key];
+  if (!a) return false;
+  a.getWorldPosition(tmp);
+  tmp.project(camera);
+  out.x = (tmp.x * 0.5 + 0.5) * window.innerWidth;
+  out.y = (-tmp.y * 0.5 + 0.5) * window.innerHeight;
+  out.vis = tmp.z < 1;
+  return true;
+}
+function resizeGL() {
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  U.uPR.value = renderer.getPixelRatio();
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+}
+
+/* ---------------------------------------------------------------------
+   UI: HUD, navigation, toggles, pins, copy, drag-to-orbit
+   --------------------------------------------------------------------- */
+let gl = false;
+const PH = ['HOVER', 'AIRFRAME', 'AERODYNAMICS', 'EXPLODED CAD', 'AVIONICS', 'LEADERSHIP', 'COMMS'];
+const el = {
+  phase: $('#gPhase'), alt: $('#gAlt'), pct: $('#gPct'), fill: $('#gFill'), mk: $('#gMk'), track: $('.g-track'),
+  toast: $('#toast'), ex: $('#tgExplode'), wire: $('#tgWire')
+};
+let toastTimer = 0;
+function toast(msg) {
+  el.toast.textContent = msg; el.toast.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(function () { el.toast.classList.remove('show'); }, 3200);
+}
+
+/* jump to a section */
+function go(id) {
+  const i = secs.findIndex(function (s) { return s.id === id; });
+  const top = i >= 0 ? secs[i].anchor : 0;
+  window.scrollTo({ top: id === 'hover' ? 0 : top, behavior: reduce ? 'auto' : 'smooth' });
+}
+$$('[data-go]').forEach(function (a) {
+  a.addEventListener('click', function (e) { e.preventDefault(); go(a.getAttribute('data-go')); });
+});
+
+/* gauge ticks double as navigation */
+let ticks = [];
+function layoutGauge() {
+  if (!ticks.length) {
+    ticks = secs.map(function (s, i) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'g-tick';
+      b.setAttribute('aria-label', '0' + i + ' ' + PH[i]);
+      b.innerHTML = '<span>0' + i + '</span>';
+      b.addEventListener('click', function () { go(s.id); });
+      el.track.appendChild(b);
+      return b;
+    });
+  }
+  ticks.forEach(function (b, i) { b.style.top = (secs[i].anchor / maxScroll * 100) + '%'; });
+}
+
+/* resume placeholder */
+const resume = $('#resume');
+if (LINKS.resume) { resume.href = LINKS.resume; resume.target = '_blank'; resume.rel = 'noopener'; }
+else resume.addEventListener('click', function (e) { e.preventDefault(); toast('Resume link not set yet. Add your PDF URL to LINKS.resume in the page source.'); });
+
+/* copy email */
+$('#copyEmail').addEventListener('click', function () {
+  const btn = this, text = $('#emailText').textContent.trim();
+  const done = function () { btn.textContent = 'Copied'; btn.classList.add('copyok'); setTimeout(function () { btn.textContent = 'Copy email'; btn.classList.remove('copyok'); }, 1800); };
+  const fallback = function () {
+    const r = document.createRange(); r.selectNodeContents($('#emailText'));
+    const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+    toast('Press Ctrl+C (or Cmd+C) to copy the selected address.');
+  };
+  try { navigator.clipboard.writeText(text).then(done, fallback); } catch (e) { fallback(); }
+});
+
+/* toggles */
+let manualAt = 0;
+el.ex.addEventListener('click', function () {
+  ui.manualEx = smoothEx > 0.5 ? 0 : 1;
+  manualAt = window.pageYOffset;
+  if (ui.manualEx === 0) wasHigh = true;
+});
+el.wire.addEventListener('click', function () { if (gl) setWire(!ui.wire); else toast('3D view is unavailable in this browser.'); });
+function syncControls() {
+  const exploded = smoothEx > 0.5;
+  $$('span', el.ex).forEach(function (s) { s.classList.toggle('on', (s.dataset.v === 'explode') === exploded); });
+  el.ex.setAttribute('aria-pressed', exploded ? 'true' : 'false');
+  $$('span', el.wire).forEach(function (s) { s.classList.toggle('on', (s.dataset.v === 'wire') === ui.wire); });
+  el.wire.setAttribute('aria-pressed', ui.wire ? 'true' : 'false');
+}
+
+/* callout pins */
+const pinEls = $$('.pin').map(function (p) { return { el: p, lab: $('.lab', p), key: p.dataset.key, o: { x: 0, y: 0, vis: true }, side: '' }; });
+pinEls.forEach(function (p) {
+  $$('.dot, .lab', p.el).forEach(function (n) {
+    n.addEventListener('pointerenter', function () { ui.hover = p.key; });
+    n.addEventListener('pointerleave', function () { if (ui.hover === p.key) ui.hover = null; });
+  });
+  const dot = $('.dot', p.el);
+  dot.addEventListener('focus', function () { ui.hover = p.key; });
+  dot.addEventListener('blur', function () { if (ui.hover === p.key) ui.hover = null; });
+  dot.addEventListener('click', function () { ui.tapped = ui.tapped === p.key ? null : p.key; });
+  dot.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ui.tapped = ui.tapped === p.key ? null : p.key; } });
+});
+function updatePins() {
+  const a = S.pins;
+  pinEls.forEach(function (p) {
+    const show = gl && a > 0.02;
+    p.el.style.visibility = show ? 'visible' : 'hidden';
+    if (!show) { if (ui.tapped === p.key) ui.tapped = null; return; }
+    p.el.style.opacity = a.toFixed(3);
+    if (projectAnchor(p.key, p.o)) {
+      p.el.style.transform = 'translate3d(' + p.o.x.toFixed(1) + 'px,' + p.o.y.toFixed(1) + 'px,0)';
+      /* put the label on whichever side has room, with hysteresis so it does not flicker while orbiting */
+      const W = window.innerWidth, off = W < 900 ? 40 : 72;
+      const roomR = W - p.o.x - off - 10, roomL = p.o.x - off - 10;
+      let side = p.side || (roomR >= roomL ? 'r' : 'l');
+      if (side === 'r' && roomL > roomR + 40) side = 'l';
+      else if (side === 'l' && roomR > roomL + 40) side = 'r';
+      if (side !== p.side) { p.el.classList.remove('l', 'r'); p.el.classList.add(side); p.side = side; }
+      p.lab.style.maxWidth = Math.round(clamp(side === 'r' ? roomR : roomL, 90, 320)) + 'px';
+      p.el.classList.toggle('on', S.active === p.key);
+    }
+  });
+}
+
+/* mouse parallax + drag to orbit */
+window.addEventListener('pointermove', function (e) {
+  if (e.pointerType !== 'mouse') return;
+  input.tmx = (e.clientX / window.innerWidth - 0.5) * 2;
+  input.tmy = (e.clientY / window.innerHeight - 0.5) * 2;
+}, { passive: true });
+const cv = $('#gl');
+let dragId = null, lx = 0, ly = 0;
+cv.addEventListener('pointerdown', function (e) {
+  if (!gl) return;
+  dragId = e.pointerId; lx = e.clientX; ly = e.clientY; input.dragging = true; cv.classList.add('drag');
+  try { cv.setPointerCapture(e.pointerId); } catch (err) { /* not supported */ }
+});
+cv.addEventListener('pointermove', function (e) {
+  if (!input.dragging || e.pointerId !== dragId) return;
+  input.dAz -= (e.clientX - lx) * 0.006;
+  input.dEl = clamp(input.dEl + (e.clientY - ly) * 0.004, -0.8, 0.8);
+  lx = e.clientX; ly = e.clientY;
+});
+['pointerup', 'pointercancel'].forEach(function (ev) {
+  cv.addEventListener(ev, function (e) { if (e.pointerId === dragId) { input.dragging = false; dragId = null; cv.classList.remove('drag'); } });
+});
+
+/* HUD readouts */
+const navLinks = $$('#top nav a');
+let lastPhase = -1, lastPct = -1;
+function updateHUD(sy) {
+  const mid = sy + viewH / 2;
+  let ph = 0;
+  for (let i = 0; i < secs.length; i++) if (mid >= secs[i].top) ph = i;
+  ui.phase = ph;
+  const p = clamp(sy / maxScroll, 0, 1), pct = Math.round(p * 100);
+  el.mk.style.top = (p * 100) + '%';
+  el.fill.style.height = (p * 100) + '%';
+  if (pct !== lastPct) { lastPct = pct; el.pct.textContent = pct; el.alt.textContent = String(Math.round(p * 120)).padStart(3, '0'); }
+  if (ph !== lastPhase) {
+    lastPhase = ph;
+    el.phase.textContent = '0' + ph + ' ' + PH[ph];
+    navLinks.forEach(function (a) { a.classList.toggle('on', a.getAttribute('data-go') === secs[ph].id); });
+    ticks.forEach(function (b, i) { b.classList.toggle('on', i === ph); });
+  }
+}
+
+/* main loop */
+let last = performance.now(), smoothY = window.pageYOffset || 0;
+function loop(now) {
+  requestAnimationFrame(loop);
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  smoothY += (window.pageYOffset - smoothY) * (1 - Math.exp(-dt * (reduce ? 60 : 7)));
+  if (ui.manualEx !== null && Math.abs(window.pageYOffset - manualAt) > 140) ui.manualEx = null;
+  updateHUD(smoothY);
+  if (!gl) return;
+  const k = 1 - Math.exp(-dt * 4);
+  input.mx += (input.tmx - input.mx) * k; input.my += (input.tmy - input.my) * k;
+  renderFrame(dt, now / 1000, smoothY);
+  updatePins();
+  syncControls();
+}
+
+/* layout + boot */
+let keysTimer = 0;
+function relayout() { buildKeys(); layoutGauge(); }
+function scheduleLayout() { clearTimeout(keysTimer); keysTimer = setTimeout(relayout, 60); }
+function boot() {
+  try {
+    if (typeof THREE === 'undefined') throw new Error('Three.js did not load');
+    initRenderer(); buildMaterials(); buildDrone(); buildFlow(); resizeGL();
+    gl = true;
+  } catch (err) {
+    console.warn('3D view disabled:', err && err.message ? err.message : err);
+    document.documentElement.classList.add('no-gl');
+  }
+  buildKeys(); layoutGauge();
+  window.addEventListener('resize', function () { if (gl) resizeGL(); scheduleLayout(); });
+  window.addEventListener('load', scheduleLayout);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(scheduleLayout);
+  $$('details.media').forEach(function (d) { d.addEventListener('toggle', scheduleLayout); });
+  if (window.ResizeObserver) new ResizeObserver(scheduleLayout).observe($('#flight'));
+  if (location.hash && $(location.hash.replace(/[^#\w-]/g, '')) && $(location.hash.replace(/[^#\w-]/g, '')).classList.contains('sec')) {
+    setTimeout(function () { go(location.hash.slice(1)); }, 120);
+  }
+  requestAnimationFrame(loop);
+}
+boot();
+
+})();
+</script>
